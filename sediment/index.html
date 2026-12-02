@@ -3344,29 +3344,7 @@ function draw() {
         ctx.globalAlpha = 1;
     }
 
-    // Cast shadow of the live piece on whatever is below it, along the light (1 right : 2 down),
-    // strongest close up and fading with height: it doubles as a landing marker.
-    if (!player.dead) {
-        const cells = getCells(player.shape, player.rotation);
-        const occ = new Set(cells.map(c => c[0] + ',' + c[1]));
-        ctx.fillStyle = 'rgb(10,6,24)';
-        for (const [cx, cy] of cells) {
-            if (occ.has(cx + ',' + (cy + 1))) continue;
-            for (let k = 0; k < TILE; k++) {
-                let fx = player.x + cx * TILE + k, fy = player.y + (cy + 1) * TILE, dist = 0;
-                while (dist < 160) {
-                    if (tileIsSolid(Math.floor(fx / TILE), Math.floor(fy / TILE))) break;
-                    fx += 0.5; fy += 1; dist++;
-                }
-                if (dist >= 160 || dist === 0) continue;
-                const a = Math.max(0.35, 0.75 - dist / 160);
-                ctx.globalAlpha = a; ctx.fillRect(Math.floor(fx), Math.floor(fy), 1, 1);
-                ctx.globalAlpha = a * 0.8; ctx.fillRect(Math.floor(fx), Math.floor(fy) + 1, 1, 1);
-                ctx.globalAlpha = a * 0.45; ctx.fillRect(Math.floor(fx), Math.floor(fy) + 2, 1, 1);
-            }
-        }
-        ctx.globalAlpha = 1;
-    }
+    // (No cast shadow on the ground: Ivy, Dec 1 2026: "The shadows are competing. Just the drop looks better.")
 
     // Player tetromino
     if (!player.dead) {
