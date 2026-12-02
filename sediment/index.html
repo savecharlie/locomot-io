@@ -3275,9 +3275,11 @@ function draw() {
         ctx.fillStyle = C.player;
         ctx.font = '8px monospace';
         ctx.textAlign = 'center';
-        if (!hasJumped) ctx.fillText(lastInputWasTouch ? 'tap to jump' : 'SPACE to jump', W/2, H/2 + 8);
-        else if (!hasRotated) ctx.fillText(lastInputWasTouch ? 'swipe \u2190 \u2192 to rotate' : 'A / D to rotate', W/2, H/2 + 8);
-        else if (!hasPlaced) ctx.fillText(lastInputWasTouch ? 'swipe \u2193 to place' : 'X to place', W/2, H/2 + 8);
+        // Up under the HUD (row 3), out of the band the shape jumps through; ceiling spikes are rows 0-1.
+        const HINT_Y = 40;
+        if (!hasJumped) ctx.fillText(lastInputWasTouch ? 'tap to jump' : 'SPACE to jump', W/2, HINT_Y);
+        else if (!hasRotated) ctx.fillText(lastInputWasTouch ? 'swipe \u2190 \u2192 to rotate' : 'A / D to rotate', W/2, HINT_Y);
+        else if (!hasPlaced) ctx.fillText(lastInputWasTouch ? 'swipe \u2193 to place' : 'X to place', W/2, HINT_Y);
         ctx.textAlign = 'left';
         ctx.globalAlpha = 1;
     } else if (player.deathCount < 3 && started) {
