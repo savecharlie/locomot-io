@@ -1244,6 +1244,16 @@ let paused = false;
 let started = false;
 let hasJumped = false, hasRotated = false, hasPlaced = false;
 let startShowSettings = false;
+// Start flow (Ivy, Dec 1 2026: "It should ask you game difficulty on a screen after mode"):
+// step 0 = title + mode (SOLO / DAILY CO-OP, co-op not built yet: shown as "soon"), step 1 = speed, then play.
+let startStep = 0;
+let _modeSoloBounds = null, _modeCoopBounds = null, _speedBtnBounds = [];
+let coopSoonTimer = 0;
+function advanceStart() {
+    if (startStep === 0) { startStep = 1; return; }
+    startGame();
+}
+function chooseSpeedAndStart(i) { setSpeed(i); startGame(); }
 let startSelectedLevel = 1;
 let _startLvlLeftBounds = null;
 let _startLvlRightBounds = null;
@@ -1839,19 +1849,20 @@ function startGame() {
         initLevel(currentLevel);
     }
     started = true;
+    startStep = 0;
     startShowSettings = false;
     history.pushState({ sediment: 'playing' }, '');
     startMusic();
 }
 
 function doJump() {
-    if (!started) { startGame(); return; }
+    if (!started) { advanceStart(); return; }
     hasJumped = true;
     jumpBuffered = true;
 }
 
 function doDie() {
-    if (!started) { startGame(); return; }
+    if (!started) { advanceStart(); return; }
     hasPlaced = true;
     die();
 }
@@ -1971,6 +1982,12 @@ canvas.addEventListener('touchend', (e) => {
                 const tapX = (t.clientX - rect.left) / rect.width * W;
                 const tapY = (t.clientY - rect.top) / rect.height * H;
                 const _hit = (b) => b && tapX >= b.x && tapX <= b.x + b.w && tapY >= b.y && tapY <= b.y + b.h;
+                if (startStep === 1) {
+                    for (let i = 0; i < _speedBtnBounds.length; i++) if (_hit(_speedBtnBounds[i])) { chooseSpeedAndStart(i); return; }
+                    advanceStart(); return;
+                }
+                if (_hit(_modeCoopBounds)) { coopSoonTimer = 1.5; return; }
+                if (_hit(_modeSoloBounds)) { advanceStart(); return; }
                 if (_hit(_startGearBounds)) { startShowSettings = !startShowSettings; return; }
                 if (_hit(_startLvlLeftBounds) && startSelectedLevel > 1) { startSelectedLevel--; return; }
                 if (_hit(_startLvlRightBounds) && startSelectedLevel < (player._highestLevel || 1)) { startSelectedLevel++; return; }
@@ -1988,8 +2005,17 @@ canvas.addEventListener('touchend', (e) => {
 document.addEventListener('keydown', (e) => {
     if (e.repeat) return;
     lastInputWasTouch = false;
+    // Speed screen: 1/2/3 pick and go; left/right move the choice; anything else goes with the current one
+    if (!started && startStep === 1) {
+        if (e.code === 'Digit1' || e.code === 'Numpad1') { chooseSpeedAndStart(0); return; }
+        if (e.code === 'Digit2' || e.code === 'Numpad2') { chooseSpeedAndStart(1); return; }
+        if (e.code === 'Digit3' || e.code === 'Numpad3') { chooseSpeedAndStart(2); return; }
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') { setSpeed(speedIdx - 1); return; }
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') { setSpeed(speedIdx + 1); return; }
+        if (e.code === 'Escape') { startStep = 0; return; }
+    }
     // Start screen: arrows change level select
-    if (!started && (player._highestLevel || 1) > 1) {
+    if (!started && startStep === 0 && (player._highestLevel || 1) > 1) {
         if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
             if (startSelectedLevel > 1) startSelectedLevel--;
             return;
@@ -2079,6 +2105,21 @@ document.getElementById('botBtn').addEventListener('click', (e) => {
 
 // Click on pause menu buttons (desktop)
 canvas.addEventListener('click', (e) => {
+    if (!started && !lastInputWasTouch) {
+        const rect = canvas.getBoundingClientRect();
+        const cx = (e.clientX - rect.left) / rect.width * W, cy = (e.clientY - rect.top) / rect.height * H;
+        const hit = b => b && cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h;
+        if (startStep === 1) {
+            for (let i = 0; i < _speedBtnBounds.length; i++) if (hit(_speedBtnBounds[i])) { chooseSpeedAndStart(i); return; }
+            return;
+        }
+        if (hit(_modeCoopBounds)) { coopSoonTimer = 1.5; return; }
+        if (hit(_modeSoloBounds)) { advanceStart(); return; }
+        if (hit(_startGearBounds)) { startShowSettings = !startShowSettings; return; }
+        if (hit(_startLvlLeftBounds) && startSelectedLevel > 1) { startSelectedLevel--; return; }
+        if (hit(_startLvlRightBounds) && startSelectedLevel < (player._highestLevel || 1)) { startSelectedLevel++; return; }
+        return;
+    }
     if (paused) {
         const rect = canvas.getBoundingClientRect();
         const clickX = (e.clientX - rect.left) / rect.width * W;
@@ -3601,8 +3642,37 @@ function draw() {
         ctx.globalAlpha = 1;
     }
 
+    // Speed screen (after mode)
+    if (!started && startStep === 1) {
+        ctx.fillStyle = 'rgba(16, 16, 30, 0.88)';
+        ctx.fillRect(0, 0, W, H);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = C.player; ctx.font = '12px monospace';
+        ctx.fillText('HOW FAST?', W/2, H/2 - 30);
+        ctx.fillStyle = 'rgba(232,168,56,0.45)'; ctx.font = '7px monospace';
+        ctx.fillText('you can change it any time', W/2, H/2 - 18);
+        const bw = 54, bh = 24, gap = 8, x0 = W/2 - (bw * 3 + gap * 2) / 2, by = H/2 - 6;
+        const sub = ['the classic', 'quicker', 'fastest'];
+        _speedBtnBounds = [];
+        for (let i = 0; i < 3; i++) {
+            const bx = x0 + i * (bw + gap), on = i === speedIdx;
+            ctx.fillStyle = on ? 'rgba(240,168,48,0.25)' : 'rgba(216,208,192,0.06)';
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeStyle = on ? 'rgba(240,168,48,0.8)' : 'rgba(216,208,192,0.2)';
+            ctx.lineWidth = 1; ctx.strokeRect(bx, by, bw, bh);
+            ctx.fillStyle = on ? C.player : C.text; ctx.font = '8px monospace';
+            ctx.fillText(SPEEDS[i].name, bx + bw/2, by + 11);
+            ctx.fillStyle = 'rgba(216,208,192,0.45)'; ctx.font = '6px monospace';
+            ctx.fillText(sub[i], bx + bw/2, by + 19);
+            _speedBtnBounds.push({ x: bx, y: by, w: bw, h: bh });
+        }
+        ctx.fillStyle = 'rgba(216,208,192,0.35)'; ctx.font = '6px monospace';
+        ctx.fillText(lastInputWasTouch ? 'tap one to play' : '1 2 3  or  ← → and SPACE', W/2, by + bh + 14);
+        ctx.textAlign = 'left';
+    }
+
     // Start screen
-    if (!started) {
+    if (!started && startStep === 0) {
         ctx.fillStyle = 'rgba(16, 16, 30, 0.88)';
         ctx.fillRect(0, 0, W, H);
         ctx.textAlign = 'center';
@@ -3612,9 +3682,19 @@ function draw() {
         ctx.fillStyle = 'rgba(232,168,56,0.45)';
         ctx.font = '7px monospace';
         ctx.fillText('you are the shape', W/2, H/2 - 12);
-        ctx.fillStyle = C.text;
-        ctx.font = '7px monospace';
-        ctx.fillText(lastInputWasTouch ? 'tap to start' : 'press any key', W/2, H/2 + 10);
+        // Mode: SOLO / DAILY CO-OP (co-op not built yet)
+        {
+            const bw = 62, bh = 14, gap = 8, x0 = W/2 - (bw * 2 + gap) / 2, by = H/2 + 2;
+            ctx.fillStyle = 'rgba(240,168,48,0.25)'; ctx.fillRect(x0, by, bw, bh);
+            ctx.strokeStyle = 'rgba(240,168,48,0.8)'; ctx.lineWidth = 1; ctx.strokeRect(x0, by, bw, bh);
+            ctx.fillStyle = C.player; ctx.font = '7px monospace'; ctx.fillText('SOLO', x0 + bw/2, by + 10);
+            const cx = x0 + bw + gap;
+            ctx.fillStyle = 'rgba(216,208,192,0.05)'; ctx.fillRect(cx, by, bw, bh);
+            ctx.strokeStyle = 'rgba(216,208,192,0.18)'; ctx.strokeRect(cx, by, bw, bh);
+            ctx.fillStyle = 'rgba(216,208,192,0.35)'; ctx.fillText(coopSoonTimer > 0 ? 'coming soon!' : 'DAILY CO-OP', cx + bw/2, by + 10);
+            _modeSoloBounds = { x: x0, y: by, w: bw, h: bh }; _modeCoopBounds = { x: cx, y: by, w: bw, h: bh };
+            if (coopSoonTimer > 0) coopSoonTimer -= 1/60;
+        }
         ctx.fillStyle = 'rgba(216,208,192,0.3)';
         ctx.font = '6px monospace';
         ctx.fillText(ctrlHint('all'), W/2, H/2 + 24);
