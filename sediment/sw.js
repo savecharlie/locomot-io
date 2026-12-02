@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sediment-v10';
+const CACHE_NAME = 'sediment-v11';
 const ASSETS = [
     '/sediment/',
     '/sediment/index.html',
