@@ -3082,17 +3082,24 @@ const ART = (() => {
         let out = new Map();
         if (kind === 'left') {   // transpose the up sprite: tip at x=0, the lit face ends up on top
             for (const [k, v] of px) { const [x, y] = k.split(',').map(Number); out.set(y + ',' + x, v); }
+        } else if (kind === 'right') {   // transpose and mirror: tip at the right, lit face still on top
+            for (const [k, v] of px) { const [x, y] = k.split(',').map(Number); out.set((TILE - 1 - y) + ',' + x, v); }
         } else out = px;
         const S = TILE + 2;   // stalactite tips may hang past the tile
         const canvas = putPixels(makeCanvas(TILE, S), out);
         hit = { canvas, shadow: shadowOf(canvas) }; spikeCache.set(key, hit); return hit;
     }
-    // A spike grows from what holds it: rock or crystal only above -> hangs (stalactite); only below -> stands up;
-    // neither or both -> a mid-air burst.
+    // A spike grows away from whatever holds it, checked below, above, right, left; the floor row always stands
+    // up (spiked chasms). Only a crystal touching nothing at all is a mid-air burst. (A burst at the floor of a
+    // gap poked its blades into the body beside it.)
     function spikeKind(x, y) {
+        if (y >= levelH - 2) return 'up';
         const held = (tx, ty) => ty < 0 || ty >= levelH || !!(level[ty] && (level[ty][tx] === 1 || level[ty][tx] === 2)) || !!(corpseGrid[ty] && corpseGrid[ty][tx]);
-        const a = held(x, y - 1), b = held(x, y + 1);
-        return a && !b ? 'down' : (b && !a ? 'up' : 'burst');
+        if (held(x, y + 1)) return 'up';
+        if (held(x, y - 1)) return 'down';
+        if (held(x + 1, y)) return 'left';
+        if (held(x - 1, y)) return 'right';
+        return 'burst';
     }
     // Mid-air crystals stick out everywhere (Ivy, Dec 1 2026): blades radiate from a dark core. Straight blades
     // N/E/S/W are 3-wide prisms with a 2px taper; diagonals 2px thick; red body, pale glint only at the tips.
@@ -3118,9 +3125,15 @@ const ART = (() => {
                 P(x, y, fromTip > 1 ? CR.mid : CR.ridge);
                 P(x, y - dy, (y - dy) < y ? CR.lit : CR.dark); }
         }
-        for (let y = cy - 2; y <= cy + 2; y++) for (let x = cx - 2; x <= cx + 2; x++)
-            if (Math.abs(x - cx) + Math.abs(y - cy) <= 3) { const d = (x - cx) + (y - cy); P(x, y, d > 0 ? CR.dark : d < -1 ? CR.lit : CR.mid); }
-        P(cx, cy, CR.root);
+        // core: a nugget of the walls' banded rock (lit upper-left, dark lower-right) the crystals grow out of
+        const rock = [hex('#8A7090'), hex('#6A5470'), hex('#5C3A40'), hex('#4A3448'), hex('#2F2440'), hex('#14101E')];
+        for (let y = cy - 3; y <= cy + 3; y++) for (let x = cx - 3; x <= cx + 3; x++) {
+            const ax = Math.abs(x - cx), ay = Math.abs(y - cy); if (ax + ay > 4 || ax === 3 && ay === 3) continue;
+            const d = (x - cx) + (y - cy);   // -6 (upper-left) .. 6 (lower-right)
+            let c = d <= -4 ? rock[0] : d <= -2 ? rock[1] : d <= 0 ? rock[2] : d <= 2 ? rock[3] : d <= 3 ? rock[4] : rock[5];
+            if ((y - cy) === 1 && d > -2 && d < 3) c = rock[3];   // a bedding line across the nugget
+            P(x, y, c);
+        }
         const canvas = putPixels(makeCanvas(BURST, BURST), px);
         hit = { canvas, shadow: shadowOf(canvas) }; spikeCache.set(key, hit); return hit;
     }
