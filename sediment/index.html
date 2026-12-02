@@ -183,6 +183,11 @@ const SPEEDS = [{ name: 'NORMAL', m: 2.0 }, { name: 'FAST', m: 3.0 }];
 let speedIdx = 0;
 try { const v = parseInt(localStorage.getItem('sediment_speed4'), 10); if (v >= 0 && v < SPEEDS.length) speedIdx = v; } catch (e) {}
 function runSpeed() { return RUN_SPEED * SPEEDS[speedIdx].m; }
+// Fast speeds up the world too (Ivy: "fast mode should speed up platforms and bats and stuff"): bats, moving
+// platforms and the bats' wingbeats run on this clock, at the same ratio as the run (FAST / NORMAL = 1.5x).
+// Its own clock, so switching mid-level changes their pace without a jump in position.
+let hazardClock = performance.now() / 1000;
+function hazardRate() { return SPEEDS[speedIdx].m / SPEEDS[0].m; }
 const WALL_SLIDE_SPEED = 40;
 const MIN_DISTANCE_FOR_CORPSE = 12; // tiles from spawn before death leaves blocks
 const MIN_DISTANCE_FOR_SPIKE_CORPSE = 22; // spike corpses pushed even further
@@ -2191,6 +2196,7 @@ let lastTime = 0;
 
 function update(dt) {
     if (paused || !started) return;
+    hazardClock += dt * hazardRate();
 
     // Win screen — just tick timer and spawn celebration particles
     if (gameWon) {
@@ -2629,7 +2635,7 @@ function update(dt) {
     // Update moving platforms + carry/push player + platform-platform collision
     for (const p of movingPlatforms) {
         const prevX = p.x, prevY = p.y;
-        const t = performance.now() / 1000;
+        const t = hazardClock;
         if (p.vertical) {
             p.y = p.baseY + Math.sin(t * p.speed * 0.05 + p.phase) * p.range;
         } else {
@@ -2836,7 +2842,7 @@ function update(dt) {
     // Update buzzsaws
     for (const saw of buzzsaws) {
         saw.spin += dt * 8;
-        const t = performance.now() / 1000;
+        const t = hazardClock;
         if (saw.vertical) {
             saw.y = saw.baseY + Math.sin(t * saw.speed * 0.05 + saw.phase) * saw.range;
         } else {
@@ -3240,7 +3246,7 @@ const ART = (() => {
         return (batCache[f] = { canvas, shadow: shadowOf(canvas) });
     }
     const BAT_CYCLE = ['up', 'spread', 'down', 'spread'];
-    function batFrame(saw) { return batSprite(BAT_CYCLE[Math.floor(performance.now() / 110 + (saw.phase || 0) * 4) % 4]); }
+    function batFrame(saw) { return batSprite(BAT_CYCLE[Math.floor(hazardClock * 1000 / 110 + (saw.phase || 0) * 4) % 4]); }
 
     // ── MOVING PLATFORMS: a slab of the same banded rock, rounded corners, lit lip, undercut,
     // left end lit / right end shaded, direction arrows carved in lighter stone ──
