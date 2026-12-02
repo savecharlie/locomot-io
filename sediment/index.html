@@ -177,9 +177,11 @@ const RUN_SPEED = 100;
 // level." / "Current speed is chill"). Only the auto-run speed changes. Keys 1/2/3 any time; a row in the pause menu.
 // Ivy, later: "Fast should be the game I think. With a harder mode than that." -> the old FAST (1.5x) is NORMAL and
 // the default; CHILL keeps the original speed; FAST is the hard mode. New storage key so old picks don't carry over.
-const SPEEDS = [{ name: 'CHILL', m: 1.0 }, { name: 'NORMAL', m: 1.5 }, { name: 'FAST', m: 1.8 }];
-let speedIdx = 1;
-try { const v = parseInt(localStorage.getItem('sediment_speed2'), 10); if (v >= 0 && v < SPEEDS.length) speedIdx = v; } catch (e) {}
+// Then: "No dude. 2. Maybe more. Jesus. No chill mode" -> two speeds: NORMAL 1.5x (the game), FAST 2x (hard).
+// "Current speed is chill" meant the original speed was too slow, not a mode to keep.
+const SPEEDS = [{ name: 'NORMAL', m: 1.5 }, { name: 'FAST', m: 2.0 }];
+let speedIdx = 0;
+try { const v = parseInt(localStorage.getItem('sediment_speed3'), 10); if (v >= 0 && v < SPEEDS.length) speedIdx = v; } catch (e) {}
 function runSpeed() { return RUN_SPEED * SPEEDS[speedIdx].m; }
 const WALL_SLIDE_SPEED = 40;
 const MIN_DISTANCE_FOR_CORPSE = 12; // tiles from spawn before death leaves blocks
@@ -826,7 +828,7 @@ function setSpeed(i) {
     i = Math.max(0, Math.min(SPEEDS.length - 1, i));
     if (i === speedIdx) return;
     speedIdx = i;
-    try { localStorage.setItem('sediment_speed2', String(i)); } catch (e) {}
+    try { localStorage.setItem('sediment_speed3', String(i)); } catch (e) {}
     if (started && !player.dead) {
         if (player.boostTimer <= 0 && !player.stuck) player.vx = runSpeed();
         encounterLabel(SPEEDS[i].name, player.x + getShapeCenterX(player.shape, player.rotation), player.y - 4, C.player);
@@ -2011,7 +2013,6 @@ document.addEventListener('keydown', (e) => {
     if (!started && startStep === 1) {
         if (e.code === 'Digit1' || e.code === 'Numpad1') { chooseSpeedAndStart(0); return; }
         if (e.code === 'Digit2' || e.code === 'Numpad2') { chooseSpeedAndStart(1); return; }
-        if (e.code === 'Digit3' || e.code === 'Numpad3') { chooseSpeedAndStart(2); return; }
         if (e.code === 'ArrowLeft' || e.code === 'KeyA') { setSpeed(speedIdx - 1); return; }
         if (e.code === 'ArrowRight' || e.code === 'KeyD') { setSpeed(speedIdx + 1); return; }
         if (e.code === 'Escape') { startStep = 0; return; }
@@ -2034,7 +2035,6 @@ document.addEventListener('keydown', (e) => {
     if (e.code === 'KeyR') hardReset();
     if (e.code === 'Digit1' || e.code === 'Numpad1') setSpeed(0);
     if (e.code === 'Digit2' || e.code === 'Numpad2') setSpeed(1);
-    if (e.code === 'Digit3' || e.code === 'Numpad3') setSpeed(2);
     if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
     if (e.code === 'KeyN' && paused) restartLevel();
     if (e.code === 'KeyM') toggleMusicMute();
@@ -3558,7 +3558,7 @@ function draw() {
     ctx.font = '7px monospace';
     const totalDist = getSegmentsForLevel(currentLevel) * SEGMENT_W;
     const progress = Math.min(100, Math.floor(player.distance / totalDist * 100));
-    const deathStr = `${progress}%  deaths: ${player.deathCount}${speedIdx !== 1 ? '  ' + SPEEDS[speedIdx].name : ''}`;
+    const deathStr = `${progress}%  deaths: ${player.deathCount}${speedIdx ? '  ' + SPEEDS[speedIdx].name : ''}`;
     // Flash gold during quake invincibility
     if (player.quakeTimer > 0) {
         ctx.fillStyle = `rgba(232,168,56,${0.5 + 0.5 * Math.sin(performance.now() / 80)})`;
@@ -3653,10 +3653,10 @@ function draw() {
         ctx.fillText('HOW FAST?', W/2, H/2 - 30);
         ctx.fillStyle = 'rgba(232,168,56,0.45)'; ctx.font = '7px monospace';
         ctx.fillText('you can change it any time', W/2, H/2 - 18);
-        const bw = 54, bh = 24, gap = 8, x0 = W/2 - (bw * 3 + gap * 2) / 2, by = H/2 - 6;
-        const sub = ['slower', 'the game', 'hard'];
+        const n = SPEEDS.length, bw = 54, bh = 24, gap = 8, x0 = W/2 - (bw * n + gap * (n - 1)) / 2, by = H/2 - 6;
+        const sub = ['the game', 'hard'];
         _speedBtnBounds = [];
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < n; i++) {
             const bx = x0 + i * (bw + gap), on = i === speedIdx;
             ctx.fillStyle = on ? 'rgba(240,168,48,0.25)' : 'rgba(216,208,192,0.06)';
             ctx.fillRect(bx, by, bw, bh);
@@ -3669,7 +3669,7 @@ function draw() {
             _speedBtnBounds.push({ x: bx, y: by, w: bw, h: bh });
         }
         ctx.fillStyle = 'rgba(216,208,192,0.35)'; ctx.font = '6px monospace';
-        ctx.fillText(lastInputWasTouch ? 'tap one to play' : '1 2 3  or  ← → and SPACE', W/2, by + bh + 14);
+        ctx.fillText(lastInputWasTouch ? 'tap one to play' : '1 2  or  ← → and SPACE', W/2, by + bh + 14);
         ctx.textAlign = 'left';
     }
 
