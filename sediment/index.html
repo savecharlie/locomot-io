@@ -177,11 +177,11 @@ const RUN_SPEED = 100;
 // level." / "Current speed is chill"). Only the auto-run speed changes. Keys 1/2/3 any time; a row in the pause menu.
 // Ivy, later: "Fast should be the game I think. With a harder mode than that." -> the old FAST (1.5x) is NORMAL and
 // the default; CHILL keeps the original speed; FAST is the hard mode. New storage key so old picks don't carry over.
-// Then: "No dude. 2. Maybe more. Jesus. No chill mode" -> two speeds: NORMAL 1.5x (the game), FAST 2x (hard).
-// "Current speed is chill" meant the original speed was too slow, not a mode to keep.
-const SPEEDS = [{ name: 'NORMAL', m: 1.5 }, { name: 'FAST', m: 2.0 }];
+// Then: "No dude. 2. Maybe more. Jesus. No chill mode" and "2 should be normal. No chill mode like I said. And 3 for
+// fast" -> the numbers are the SPEEDS: NORMAL 2x (the game, default), FAST 3x. No slower mode.
+const SPEEDS = [{ name: 'NORMAL', m: 2.0 }, { name: 'FAST', m: 3.0 }];
 let speedIdx = 0;
-try { const v = parseInt(localStorage.getItem('sediment_speed3'), 10); if (v >= 0 && v < SPEEDS.length) speedIdx = v; } catch (e) {}
+try { const v = parseInt(localStorage.getItem('sediment_speed4'), 10); if (v >= 0 && v < SPEEDS.length) speedIdx = v; } catch (e) {}
 function runSpeed() { return RUN_SPEED * SPEEDS[speedIdx].m; }
 const WALL_SLIDE_SPEED = 40;
 const MIN_DISTANCE_FOR_CORPSE = 12; // tiles from spawn before death leaves blocks
@@ -828,7 +828,7 @@ function setSpeed(i) {
     i = Math.max(0, Math.min(SPEEDS.length - 1, i));
     if (i === speedIdx) return;
     speedIdx = i;
-    try { localStorage.setItem('sediment_speed3', String(i)); } catch (e) {}
+    try { localStorage.setItem('sediment_speed4', String(i)); } catch (e) {}
     if (started && !player.dead) {
         if (player.boostTimer <= 0 && !player.stuck) player.vx = runSpeed();
         encounterLabel(SPEEDS[i].name, player.x + getShapeCenterX(player.shape, player.rotation), player.y - 4, C.player);
