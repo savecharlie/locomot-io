@@ -966,6 +966,25 @@ function generateSegment(segIndex, lvl) {
         }
     }
 
+    // Mid-air crystals (level 5+; Ivy, Dec 1 2026: "We need midair crystals that stick out everywhere").
+    // A spike tile in open air: drawn as a crystal burst, the hitbox is the tile. Kept 3+ rows above the
+    // floor-spike row and clear of other solids so there is always a way over or under.
+    if (lvl >= 5) {
+        const numBursts = Math.max(1, Math.floor(d * 0.35));
+        for (let i = 0; i < numBursts; i++) {
+            for (let tries = 0; tries < 8; tries++) {
+                const bx = startX + 8 + Math.floor(Math.random() * (SEGMENT_W - 16));
+                const by = 3 + Math.floor(Math.random() * (h - 8));
+                let clear = true;
+                for (let yy = by - 1; yy <= by + 1 && clear; yy++) for (let xx = bx - 1; xx <= bx + 1; xx++)
+                    if (level[yy] && level[yy][xx] !== 0) { clear = false; break; }
+                if (!clear) continue;
+                level[by][bx] = 2;
+                break;
+            }
+        }
+    }
+
     // Spike walls (level 16+)
     if (lvl >= 16) {
         const numWalls = Math.max(1, Math.floor((d - 6) * 0.5));
@@ -1024,6 +1043,20 @@ function corpseMatAt(tx, ty) {
 
 // Check tiles adjacent to player's tetromino in a direction
 // Returns first matching material found, or null
+// First rock or body tile touching the live shape on side `dir`, or null
+function adjacentSolid(dir) {
+    const cells = getCells(player.shape, player.rotation);
+    for (const [cx, cy] of cells) {
+        let tx, ty;
+        if (dir === 'above') { tx = Math.floor((player.x + cx * TILE + TILE/2) / TILE); ty = Math.floor((player.y + cy * TILE - 1) / TILE); }
+        else if (dir === 'right') { tx = Math.floor((player.x + (cx + 1) * TILE) / TILE); ty = Math.floor((player.y + cy * TILE + TILE/2) / TILE); }
+        else { tx = Math.floor((player.x + cx * TILE - 1) / TILE); ty = Math.floor((player.y + cy * TILE + TILE/2) / TILE); }
+        if (ty < 0 || ty >= levelH) continue;
+        if ((level[ty] && level[ty][tx] === 1) || (corpseGrid[ty] && corpseGrid[ty][tx])) return { tx, ty };
+    }
+    return null;
+}
+
 function checkAdjacentCorpse(px, py, shapeName, rotation, dir, mat) {
     const cells = getCells(shapeName, rotation);
     for (const [cx, cy] of cells) {
@@ -2274,10 +2307,13 @@ function update(dt) {
     player.vy += GRAVITY * dt;
     if (player.vy > 400) player.vy = 400;
 
-    // Touching a sticky body on any side: stick
+    // Touching a sticky body on any side: stick. And while YOU are sticky (Ivy, Dec 1 2026: "While you're the
+    // sticky you should stick to walls and regular bodies"), any rock or body at your sides or above grabs you;
+    // what you stand on does not, or a pink shape could never run.
     if (!player.stuck && !(player.stickCooldown > 0) && !player.dead) {
         for (const d of ['below', 'right', 'left', 'above']) {
-            const hit = checkAdjacentCorpse(player.x, player.y, player.shape, player.rotation, d, 'sticky');
+            let hit = checkAdjacentCorpse(player.x, player.y, player.shape, player.rotation, d, 'sticky');
+            if (!hit && player.material === 'sticky' && d !== 'below') hit = adjacentSolid(d);
             if (hit) {
                 player.stuck = true;
                 player.squash = 0.8;
@@ -3051,7 +3087,49 @@ const ART = (() => {
         const canvas = putPixels(makeCanvas(TILE, S), out);
         hit = { canvas, shadow: shadowOf(canvas) }; spikeCache.set(key, hit); return hit;
     }
-    function spikeKind(y) { return y <= 1 ? 'down' : (y >= levelH - 2 ? 'up' : 'left'); }
+    // A spike grows from what holds it: rock or crystal only above -> hangs (stalactite); only below -> stands up;
+    // neither or both -> a mid-air burst.
+    function spikeKind(x, y) {
+        const held = (tx, ty) => ty < 0 || ty >= levelH || !!(level[ty] && (level[ty][tx] === 1 || level[ty][tx] === 2)) || !!(corpseGrid[ty] && corpseGrid[ty][tx]);
+        const a = held(x, y - 1), b = held(x, y + 1);
+        return a && !b ? 'down' : (b && !a ? 'up' : 'burst');
+    }
+    // Mid-air crystals stick out everywhere (Ivy, Dec 1 2026): blades radiate from a dark core. Straight blades
+    // N/E/S/W are 3-wide prisms with a 2px taper; diagonals 2px thick; red body, pale glint only at the tips.
+    // 20x20 sprite centred on the tile; the hitbox stays the tile.
+    const BURST = 20;
+    function burstSprite(variant) {
+        const key = 'burst' + variant; let hit = spikeCache.get(key); if (hit) return hit;
+        let seed = variant * 53 + 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+        const pick = a => a[Math.floor(rnd() * a.length)];
+        const px = new Map(), cx = 10, cy = 10; const P = (x, y, c) => px.set(x + ',' + y, c);
+        for (const [dx, dy] of [[0,-1],[1,0],[0,1],[-1,0]]) {
+            const n = pick([6,7,7]);
+            for (let t = 0; t < n; t++) { const fromTip = n - 1 - t, w = fromTip < 2 ? 1 : 3;
+                for (let k = -Math.floor(w / 2); k <= Math.floor(w / 2); k++) {
+                    const x = cx + dx * (2 + t) + (dy ? k : 0), y = cy + dy * (2 + t) + (dx ? k : 0);
+                    P(x, y, w === 1 ? (fromTip === 0 ? CR.tip : CR.ridge) : (k < 0 ? CR.lit : k > 0 ? CR.dark : (fromTip === 2 ? CR.ridge : CR.mid)));
+                } }
+        }
+        for (const [dx, dy] of [[1,-1],[1,1],[-1,1],[-1,-1]]) {
+            const n = pick([4,5]);
+            for (let t = 0; t < n; t++) { const fromTip = n - 1 - t, x = cx + dx * (2 + t), y = cy + dy * (2 + t);
+                if (fromTip === 0) { P(x, y, CR.tip); continue; }
+                P(x, y, fromTip > 1 ? CR.mid : CR.ridge);
+                P(x, y - dy, (y - dy) < y ? CR.lit : CR.dark); }
+        }
+        for (let y = cy - 2; y <= cy + 2; y++) for (let x = cx - 2; x <= cx + 2; x++)
+            if (Math.abs(x - cx) + Math.abs(y - cy) <= 3) { const d = (x - cx) + (y - cy); P(x, y, d > 0 ? CR.dark : d < -1 ? CR.lit : CR.mid); }
+        P(cx, cy, CR.root);
+        const canvas = putPixels(makeCanvas(BURST, BURST), px);
+        hit = { canvas, shadow: shadowOf(canvas) }; spikeCache.set(key, hit); return hit;
+    }
+    // sprite + where to draw it for a spike tile at (x, y)
+    function spikeAt(x, y) {
+        const k = spikeKind(x, y);
+        if (k === 'burst') return { spr: burstSprite(x % 4), dx: (TILE - BURST) / 2 - 0.5, dy: (TILE - BURST) / 2 - 0.5 };
+        return { spr: spikeSprite(k, x % 4), dx: 0, dy: 0 };
+    }
 
     // ── BATS (were buzzsaws): same path, same hitbox. Crimson wings on red finger bones, plum body, gold eyes. ──
     const BATPAL = { k: hex('#2E1A34'), K: hex('#5A3A62'), e: hex('#FFE070'), f: hex('#FFF0E8'),
@@ -3080,7 +3158,7 @@ const ART = (() => {
     function batFrame(saw) { return batSprite(BAT_CYCLE[Math.floor(performance.now() / 110 + (saw.phase || 0) * 4) % 4]); }
 
     return { drawBackground, drawTerrain, clearTerrain, corpseCell, shapeCellSprite, cellSprite, stoneAge,
-             spikeSprite, spikeKind, batFrame, SHADOW, MG, NB8 };
+             spikeSprite, spikeKind, spikeAt, batFrame, SHADOW, MG, NB8 };
 })();
 
 function draw() {
@@ -3102,7 +3180,7 @@ function draw() {
     {
         const sh = (spr, x, y) => { ctx.globalAlpha = 0.5; ctx.drawImage(spr.shadow, x + 3, y + 3); ctx.globalAlpha = 0.22; ctx.drawImage(spr.shadow, x + 2, y + 2); };
         for (let y = tt; y <= tb; y++) for (let x = tl; x <= tr; x++) {
-            if (level[y] && level[y][x] === 2) sh(ART.spikeSprite(ART.spikeKind(y), x % 4), x * TILE, y * TILE);
+            if (level[y] && level[y][x] === 2) { const sa = ART.spikeAt(x, y); sh(sa.spr, Math.round(x * TILE + sa.dx), Math.round(y * TILE + sa.dy)); }
             if (corpseGrid[y] && corpseGrid[y][x]) sh(ART.corpseCell(x, y), x * TILE - ART.MG, y * TILE - ART.MG);
         }
         for (const saw of buzzsaws) sh(ART.batFrame(saw), Math.round(saw.x) - 9, Math.round(saw.y) - 5);
@@ -3116,7 +3194,7 @@ function draw() {
     ART.drawTerrain(ctx, cam.x, W);
     // Spikes: red crystal clusters
     for (let y = tt; y <= tb; y++) for (let x = tl; x <= tr; x++) {
-        if (level[y] && level[y][x] === 2) ctx.drawImage(ART.spikeSprite(ART.spikeKind(y), x % 4).canvas, x * TILE, y * TILE);
+        if (level[y] && level[y][x] === 2) { const sa = ART.spikeAt(x, y); ctx.drawImage(sa.spr.canvas, Math.round(x * TILE + sa.dx), Math.round(y * TILE + sa.dy)); }
     }
 
     // Corpse grid blocks
