@@ -177,6 +177,9 @@ const ctx = canvas.getContext('2d');
 // ── Config ──
 const VERSION = '1.0';
 const TILE = 12;
+// URL params. Declared here, before the game loop starts, because draw() reads cleanMode on frame one.
+const _params = new URLSearchParams(location.search);
+const cleanMode = _params.has('clean'); // ?clean hides all HUD for screenshots
 const GRAVITY = 700;
 const JUMP_FORCE = -280;
 const RUN_SPEED = 100;
@@ -3897,8 +3900,7 @@ document.getElementById('betaForm').addEventListener('submit', (e) => {
 <script src="nn_agent.js"></script>
 <script>
 // URL params
-const _params = new URLSearchParams(location.search);
-const cleanMode = _params.has('clean'); // ?clean hides all HUD for screenshots
+// _params and cleanMode are declared at the top of the main script: draw() reads cleanMode on the first frame.
 
 // Dev mode: ?dev=1 shows bot button
 if (_params.has('dev')) {
