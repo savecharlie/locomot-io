@@ -155,16 +155,6 @@ canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; 
 <canvas id="c"></canvas>
 <div id="botBtn" style="display:none">&#129504;</div>
 <div id="pauseBtn">&#9646;&#9646;</div>
-<div id="betaOverlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(12,16,32,0.92);z-index:50;flex-direction:column;align-items:center;justify-content:center;gap:8px;">
-    <div style="color:#F0A830;font:bold 14px monospace;letter-spacing:2px;">ANDROID BETA</div>
-    <div style="color:rgba(216,208,192,0.6);font:10px monospace;max-width:280px;text-align:center;">enter your gmail to join the closed test and get sediment on your phone</div>
-    <form id="betaForm" style="display:flex;gap:6px;margin-top:8px;">
-        <input id="betaEmail" type="email" placeholder="you@gmail.com" required style="background:rgba(255,255,255,0.08);border:1px solid rgba(232,168,56,0.4);color:#E0D0B8;font:12px monospace;padding:6px 10px;border-radius:4px;width:200px;outline:none;">
-        <button type="submit" style="background:rgba(232,168,56,0.2);border:1px solid rgba(232,168,56,0.5);color:#F0A830;font:bold 11px monospace;padding:6px 12px;border-radius:4px;cursor:pointer;">JOIN</button>
-    </form>
-    <div id="betaMsg" style="color:#60C048;font:10px monospace;display:none;"></div>
-    <div id="betaClose" style="color:rgba(216,208,192,0.3);font:9px monospace;cursor:pointer;margin-top:12px;">no thanks</div>
-</div>
 <script>
 // ── SEDIMENT v2 ──
 // You ARE the shape. When you die, your body snaps to the grid.
@@ -208,6 +198,9 @@ const C = {
     booster: '#5090D0',      // slightly warmer blue
     boosterHL: '#90C8E8',    // warmer highlight
     boosterDark: '#1C2848',  // deeper blue dark
+    sticky: '#E070B0',       // bubblegum pink: reads as sticky, used nowhere else
+    stickyHL: '#F8B8DC',
+    stickyDark: '#4A1838',
     corpseSpike: '#A02838',  // warm dark red
     corpseSpikeHL: '#D85060',// warmer spike highlight
     corpseSpikeDark: '#401828',// bluer spike dark
@@ -222,18 +215,21 @@ const C = {
 function matColor(mat) {
     if (mat === 'spring') return C.spring;
     if (mat === 'booster') return C.booster;
+    if (mat === 'sticky') return C.sticky;
     if (mat === 'spike') return C.corpseSpike;
     return C.solid;
 }
 function matHL(mat) {
     if (mat === 'spring') return C.springHL;
     if (mat === 'booster') return C.boosterHL;
+    if (mat === 'sticky') return C.stickyHL;
     if (mat === 'spike') return C.corpseSpikeHL;
     return C.solidHL;
 }
 function matDark(mat) {
     if (mat === 'spring') return C.springDark;
     if (mat === 'booster') return C.boosterDark;
+    if (mat === 'sticky') return C.stickyDark;
     if (mat === 'spike') return C.corpseSpikeDark;
     return C.solidSH;
 }
@@ -774,8 +770,12 @@ function nextShape() {
 }
 
 // Pick material — spike is a possible material (level 6+, 25% chance)
+// Sticky bodies (Ivy, Dec 1 2026: "when you touch them you stick to them until you move"): the body is an
+// ordinary block; a live shape touching one on any side freezes there until jump or rotate. Rate not yet set.
 function pickMaterial(lvl) {
+    if (_params.has('sticky')) return 'sticky'; // ?sticky: every body sticky, for playtesting
     if (lvl >= 6 && Math.random() < 0.25) return 'spike';
+    if (lvl >= 2 && Math.random() < 0.17) return 'sticky';
     return MATERIAL_TYPES[Math.floor(Math.random() * 3)];
 }
 
@@ -1192,7 +1192,6 @@ const flash = { a: 0, r: 1, g: 1, b: 1 };
 let paused = false;
 let started = false;
 let hasJumped = false, hasRotated = false, hasPlaced = false;
-let _betaBtnBounds = null;
 let startShowSettings = false;
 let startSelectedLevel = 1;
 let _startLvlLeftBounds = null;
@@ -1277,8 +1276,10 @@ function initLevel(lvl) {
 
 function init() {
     loadProgress();
-    startSelectedLevel = 2;
-    currentLevel = 2;
+    // ?level=N starts on level N (playtesting); otherwise level 2
+    const _lv = parseInt(_params.get('level'), 10);
+    startSelectedLevel = (_lv >= 1 && _lv <= 25) ? _lv : 2;
+    currentLevel = startSelectedLevel;
     initLevel(currentLevel);
 }
 
@@ -1319,16 +1320,13 @@ function die() {
     if (player.dead) return;
     if (player.quakeTimer > 0) return; // can't die while invincible
     player.dead = true;
+    player.stuck = false;
     player.deathTimer = 0;
     player.deathCount++;
     levelDeaths++;
     console.log('HIGHLIGHT:DEATH:' + performance.now().toFixed(0));
     player._totalDeaths = (player._totalDeaths || 0) + 1;
 
-    // Show beta signup every 10th death
-    if (player.deathCount % 10 === 0 && player.deathCount >= 10 && typeof showBeta === 'function') {
-        setTimeout(showBeta, 600);
-    }
 
     cam.shake = Math.max(cam.shake, 6);
     flash.a = 0.6; flash.r = 0.91; flash.g = 0.66; flash.b = 0.22;
@@ -1670,6 +1668,7 @@ function applyCorpseGravity() {
 
 function tryRotate(dir) {
     // dir: 1 = clockwise, -1 = counter-clockwise
+    if (player.stuck) player._stickRelease = true;
     // Rate limit: max ~4 rotations/sec
     if (player.rotateCooldown > 0) return false;
     const oldRot = player.rotation;
@@ -1903,13 +1902,6 @@ canvas.addEventListener('touchend', (e) => {
                     const b = _hapticBtnBounds;
                     if (tapX >= b.x && tapX <= b.x + b.w && tapY >= b.y && tapY <= b.y + b.h) {
                         toggleHaptics();
-                        return;
-                    }
-                }
-                if (_betaBtnBounds) {
-                    const b = _betaBtnBounds;
-                    if (tapX >= b.x && tapX <= b.x + b.w && tapY >= b.y && tapY <= b.y + b.h) {
-                        showBeta();
                         return;
                     }
                 }
@@ -2261,6 +2253,16 @@ function update(dt) {
     if (player.spinCooldown > 0) player.spinCooldown -= dt;
     if (player.rotateCooldown > 0) player.rotateCooldown -= dt;
 
+    // Sticky bodies: release on jump or rotate, then a short grace so you can leave
+    if (player.stickCooldown > 0) player.stickCooldown -= dt;
+    if (player.stuck && (jumpBuffered || player._stickRelease)) {
+        player.stuck = false;
+        player.stickCooldown = 0.3;
+        player.coyoteTimer = 0.1;   // the jump that frees you is a full ground jump
+        player.jumpsLeft = 2;
+    }
+    player._stickRelease = false;
+
     // Auto-run
     if (player.boostTimer <= 0) {
         player.vx = RUN_SPEED;
@@ -2270,6 +2272,21 @@ function update(dt) {
     // Gravity
     player.vy += GRAVITY * dt;
     if (player.vy > 400) player.vy = 400;
+
+    // Touching a sticky body on any side: stick
+    if (!player.stuck && !(player.stickCooldown > 0) && !player.dead) {
+        for (const d of ['below', 'right', 'left', 'above']) {
+            const hit = checkAdjacentCorpse(player.x, player.y, player.shape, player.rotation, d, 'sticky');
+            if (hit) {
+                player.stuck = true;
+                player.squash = 0.8;
+                spawnP(hit.tx * TILE + TILE/2, hit.ty * TILE + TILE/2, C.sticky, 5, 30, 0.25);
+                if (!player._hitSticky) { player._hitSticky = true; encounterLabel('STUCK!', hit.tx * TILE + TILE/2, hit.ty * TILE, C.sticky); }
+                break;
+            }
+        }
+    }
+    if (player.stuck) { player.vx = 0; player.vy = 0; }
 
     // Wall detection
     player.onWall = 0;
@@ -2299,8 +2316,8 @@ function update(dt) {
     }
 
     // Coyote time
-    if (player.onGround) {
-        player.coyoteTimer = 0.06;
+    if (player.onGround || player.stuck) {
+        player.coyoteTimer = Math.max(player.coyoteTimer, 0.06);
         player.jumpsLeft = 2;
     } else {
         player.coyoteTimer -= dt;
@@ -2886,6 +2903,12 @@ function draw() {
                 ctx.lineTo(px + 4, py + TILE/2 - 3);
                 ctx.lineTo(px + 4, py + TILE/2 + 3);
                 ctx.fill();
+            } else if (block.mat === 'sticky') {
+                // Gum drips
+                ctx.fillStyle = C.stickyHL;
+                ctx.fillRect(px + 2, py + 7, 2, 3);
+                ctx.fillRect(px + 7, py + 8, 2, 2);
+                ctx.fillRect(px + 3, py + 2, 5, 1);
             }
 
             // Dead face — X eyes + tongue out
@@ -3151,6 +3174,11 @@ function draw() {
                     ctx.lineTo(drawX + drawW/2 - d * 2, drawY + drawH/2 - 2.5);
                     ctx.lineTo(drawX + drawW/2 - d * 2, drawY + drawH/2 + 2.5);
                     ctx.fill();
+                } else if (mat === 'sticky') {
+                    ctx.fillStyle = C.stickyHL;
+                    ctx.fillRect(drawX + 2, drawY + 7, 2, 3);
+                    ctx.fillRect(drawX + 7, drawY + 8, 2, 2);
+                    ctx.fillRect(drawX + 3, drawY + 2, 5, 1);
                 }
             }
         }
@@ -3725,17 +3753,6 @@ function draw() {
 
         _muteBtnBounds = null; // replaced by new controls
 
-        // Android beta link (bottom of pause menu)
-        if (!betaSignedUp) {
-            const betaY = supportsVibrate ? menuTop + 128 : menuTop + 112;
-            ctx.fillStyle = 'rgba(104,187,196,0.5)';
-            ctx.font = '6px monospace';
-            ctx.fillText('\u{1F4F1} join android beta', W/2, betaY);
-            const betaW = 80, betaH = 12;
-            _betaBtnBounds = { x: W/2 - betaW/2, y: betaY - betaH/2, w: betaW, h: betaH };
-        } else {
-            _betaBtnBounds = null;
-        }
 
         ctx.textAlign = 'left';
     } else {
@@ -3854,50 +3871,6 @@ document.getElementById('splash-version').textContent = VERSION;
 init();
 requestAnimationFrame(loop);
 
-// ── Beta signup ──
-let betaShown = false;
-let betaSignedUp = localStorage.getItem('sediment_beta') === '1';
-
-function showBeta() {
-    if (betaSignedUp || cleanMode) return;
-    document.getElementById('betaOverlay').style.display = 'flex';
-    betaShown = true;
-    if (!paused) togglePause();
-}
-
-document.getElementById('betaClose').addEventListener('click', () => {
-    document.getElementById('betaOverlay').style.display = 'none';
-    betaShown = false;
-    if (paused) togglePause();
-});
-
-document.getElementById('betaForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const email = document.getElementById('betaEmail').value.trim();
-    if (!email) return;
-
-    // Send to formsubmit.co
-    fetch('https://formsubmit.co/ajax/savecharlie@gmail.com', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ email: email, game: 'sediment', _subject: 'Sediment beta signup: ' + email })
-    }).then(r => r.json()).then(data => {
-        document.getElementById('betaMsg').textContent = "you're in! check your email soon.";
-        document.getElementById('betaMsg').style.display = 'block';
-        document.getElementById('betaForm').style.display = 'none';
-        betaSignedUp = true;
-        localStorage.setItem('sediment_beta', '1');
-        setTimeout(() => {
-            document.getElementById('betaOverlay').style.display = 'none';
-            betaShown = false;
-            if (paused) togglePause();
-        }, 2000);
-    }).catch(() => {
-        document.getElementById('betaMsg').textContent = 'something went wrong. try again?';
-        document.getElementById('betaMsg').style.display = 'block';
-        document.getElementById('betaMsg').style.color = '#E04848';
-    });
-});
 </script>
 <script src="nn_agent.js"></script>
 <script>
