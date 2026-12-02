@@ -840,6 +840,7 @@ function getSegmentsForLevel(lvl) {
 }
 
 function generateSegment(segIndex, lvl) {
+    ART.clearTerrain();
     const h = LEVEL_H_TILES;
     levelH = h;
     const startX = segIndex * SEGMENT_W;
@@ -2796,9 +2797,296 @@ function update(dt) {
 // ── DRAW ──
 // ══════════════════════════════════════
 
+// ══════════════════════════════════════
+// ── ART: strata world, one light, worn bodies, crystal spikes, bats, shadows ──
+// Ivy, Dec 1 2026 (mockups in ~/projects/sediment_itch/art). One light from the UPPER-LEFT on everything:
+// tops and left faces lit, bottoms and right faces shaded, shadows fall down-right in cool violet (never black).
+// Outside corners rounded, inside corners chamfered ("Inside corners should get chamfers, and all outside corners
+// should get the rounding"); bodies turn to stone with age; spikes are red crystal clusters; buzzsaws are bats.
+// ══════════════════════════════════════
+const ART = (() => {
+    const hex = h => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+    const mix = (a, b, k) => [0,1,2].map(i => Math.round(a[i] * (1 - k) + b[i] * k));
+    const add = (c, d) => c.map(v => Math.max(0, Math.min(255, v + d)));
+    const SHADOW = hex('#0A0618');
+    const BANDS = [['#3A2E48',5],['#4A3448',3],['#5C3A40',4],['#2F3650',3],['#6A4A4A',2],['#3A2E48',4],['#4C4058',3]];
+    const BAND_PERIOD = BANDS.reduce((s, b) => s + b[1], 0);
+    function bandAt(py) {
+        let y = 0, i = 0; py = ((py % BAND_PERIOD) + BAND_PERIOD) % BAND_PERIOD;
+        while (true) { const [c, h] = BANDS[i % BANDS.length]; if (py < y + h) return [hex(c), py === y]; y += h; i++; }
+    }
+    function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+    function putPixels(c, px) {   // px: Map key "x,y" -> [r,g,b,a]
+        const g = c.getContext('2d'); const im = g.createImageData(c.width, c.height);
+        for (const [k, v] of px) { const [x, y] = k.split(',').map(Number); if (x < 0 || y < 0 || x >= c.width || y >= c.height) continue;
+            const o = (y * c.width + x) * 4; im.data[o] = v[0]; im.data[o+1] = v[1]; im.data[o+2] = v[2]; im.data[o+3] = v[3] === undefined ? 255 : v[3]; }
+        g.putImageData(im, 0, 0); return c;
+    }
+    // silhouette of a sprite in the shadow colour (for drop shadows)
+    function shadowOf(c) {
+        const s = makeCanvas(c.width, c.height), g = s.getContext('2d');
+        g.drawImage(c, 0, 0); g.globalCompositeOperation = 'source-in';
+        g.fillStyle = 'rgb(10,6,24)'; g.fillRect(0, 0, s.width, s.height); return s;
+    }
+    // corner rule at one grid vertex. quad: filled flags for the 4 cells around the vertex.
+    // Returns pixel edits relative to the vertex: cut (rounding) or add (chamfer).
+    function vertexEdits(quad, r, ch, cut, addPx, X, Y) {
+        const keys = [[-1,-1],[0,-1],[-1,0],[0,0]];
+        const n = keys.reduce((s, k) => s + (quad[k.join()] ? 1 : 0), 0);
+        for (const [qx, qy] of keys) {
+            const filled = quad[qx + ',' + qy];
+            const sx = qx === -1 ? -1 : 1, sy = qy === -1 ? -1 : 1;
+            const hn = quad[(qx === 0 ? -1 : 0) + ',' + qy], vn = quad[qx + ',' + (qy === 0 ? -1 : 0)];
+            if (filled && !hn && !vn) {
+                for (let i = 0; i < r; i++) for (let j = 0; j < r; j++)
+                    if ((r - i - 0.5) ** 2 + (r - j - 0.5) ** 2 > r * r) cut(X + (sx > 0 ? i : -1 - i), Y + (sy > 0 ? j : -1 - j), qx, qy);
+            }
+            if (!filled && n === 3) {
+                for (let i = 0; i < ch; i++) for (let j = 0; j < ch - i; j++) addPx(X + (sx > 0 ? i : -1 - i), Y + (sy > 0 ? j : -1 - j), qx, qy);
+            }
+        }
+    }
+
+    // ── BACKGROUND: sky gradient + one far ledged cliff (parallax), tiles horizontally ──
+    let bgCanvas = null; const BG_W = 640;
+    function buildBg(h) {
+        const c = makeCanvas(BG_W, h), px = new Map();
+        const top = hex('#0A0D1A'), bot = hex('#15122A');
+        // seeded random so the cliff is the same every load
+        let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+        const y0 = Math.floor(h * 0.42); const edge = []; let hh = y0, x = 0;
+        while (x < BG_W) {
+            const run = [5,8,12,18,26][Math.floor(rnd() * 5)];
+            for (let k = 0; k < run && x < BG_W; k++) { edge.push(hh); x++; }
+            const back = BG_W - x < 40;   // drift back to y0 near the end so the strip tiles
+            const step = back ? Math.sign(y0 - hh) : (Math.abs(hh - y0) < 7 ? [-3,-2,-1,1,1,2][Math.floor(rnd() * 6)] : (hh < y0 ? 2 : -2));
+            for (let k = 0; k < Math.abs(step); k++) { hh += Math.sign(step); for (let m = 0; m < 1 + Math.floor(rnd() * 2) && x < BG_W; m++) { edge.push(hh); x++; } }
+        }
+        const cols = ['#191632','#1D1834','#1A1A36','#201A36'].map(hex);
+        for (let y = 0; y < h; y++) { const sk = mix(top, bot, y / h);
+            for (let x = 0; x < BG_W; x++) {
+                let c = sk; const t = edge[x];
+                if (y >= t) { c = cols[Math.floor((y - y0 + 40) / 9) % cols.length];
+                    if (y === t) c = add(c, 10); else if (y === t + 5 || y === t + 6) c = add(c, -5); }
+                px.set(x + ',' + y, c);
+            } }
+        return putPixels(c, px);
+    }
+    function drawBackground(ctx, camX, W, H) {
+        if (!bgCanvas || bgCanvas.height !== H) bgCanvas = buildBg(H);
+        const off = -(((Math.floor(camX * 0.3)) % BG_W) + BG_W) % BG_W;
+        for (let x = off; x < W; x += BG_W) ctx.drawImage(bgCanvas, x, 0);
+    }
+
+    // ── TERRAIN: banded rock with rounded/chamfered corners, lit lip, undercut, left lit / right shade,
+    // and its own drop shadow on the back plane. Built once per segment per level. ──
+    const segCache = new Map();
+    function clearTerrain() { segCache.clear(); }
+    function terrainSegment(seg) {
+        if (segCache.has(seg)) return segCache.get(seg);
+        const x0t = seg * SEGMENT_W, PAD = 4;   // pixels of padding each side for corner edits and shadow
+        const maxT = segments.length * SEGMENT_W - 1;
+        const solid = (tx, ty) => { ty = Math.max(0, Math.min(levelH - 1, ty)); tx = Math.max(0, Math.min(maxT, tx));
+            return !!(level[ty] && level[ty][tx] === 1); };
+        const Wp = SEGMENT_W * TILE + PAD * 2, Hp = levelH * TILE;
+        const ox = x0t * TILE - PAD;            // world x of canvas pixel 0
+        const M = new Uint8Array(Wp * Hp);
+        const setM = (x, y, v) => { const cx = x - ox; if (cx >= 0 && cx < Wp && y >= 0 && y < Hp) M[y * Wp + cx] = v; };
+        const inM = (x, y) => { const cx = x - ox; if (y < 0 || y >= Hp) return true; if (cx < 0 || cx >= Wp) return solid(Math.floor(x / TILE), Math.floor(y / TILE));
+            return M[y * Wp + cx] === 1; };
+        for (let ty = 0; ty < levelH; ty++) for (let tx = x0t - 1; tx <= x0t + SEGMENT_W; tx++) if (solid(tx, ty))
+            for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) setM(tx * TILE + x, ty * TILE + y, 1);
+        for (let vy = 0; vy <= levelH; vy++) for (let vx = x0t - 1; vx <= x0t + SEGMENT_W + 1; vx++) {
+            const quad = { '-1,-1': solid(vx-1, vy-1), '0,-1': solid(vx, vy-1), '-1,0': solid(vx-1, vy), '0,0': solid(vx, vy) };
+            vertexEdits(quad, 3, 3, (x, y) => setM(x, y, 0), (x, y) => setM(x, y, 1), vx * TILE, vy * TILE);
+        }
+        const px = new Map(); let seed = seg * 977 + 13; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+        // drop shadow of the rock onto the back plane first
+        for (let y = 0; y < Hp; y++) for (let cx = 0; cx < Wp; cx++) {
+            const x = cx + ox; if (inM(x, y)) continue;
+            if (inM(x - 3, y - 3)) px.set(cx + ',' + y, [...SHADOW, 140]);
+            else if (inM(x - 2, y - 2)) px.set(cx + ',' + y, [...SHADOW, 64]);
+        }
+        for (let y = 0; y < Hp; y++) for (let cx = 0; cx < Wp; cx++) {
+            const x = cx + ox; if (!inM(x, y)) continue;
+            let [c, seam] = bandAt(y + (Math.floor(x / 5) % 7 === 0 ? 1 : 0));
+            if (seam) c = add(c, 22);
+            if (rnd() < 0.05) c = add(c, -10);
+            if (!inM(x - 2, y)) c = add(c, 18);
+            if (!inM(x + 2, y)) c = add(c, -18);
+            if (!inM(x, y - 2)) c = hex('#6A5470');
+            if (!inM(x, y - 1)) c = hex('#8A7090');
+            if (!inM(x, y + 1) || !inM(x, y + 2)) c = hex('#14101E');
+            px.set(cx + ',' + y, c);
+        }
+        const c = putPixels(makeCanvas(Wp, Hp), px);
+        const out = { canvas: c, x: ox };
+        segCache.set(seg, out); return out;
+    }
+    function drawTerrain(ctx, camX, W) {
+        const s0 = Math.max(0, Math.floor(camX / (SEGMENT_W * TILE)) - 1);
+        const s1 = Math.min(segments.length - 1, Math.floor((camX + W) / (SEGMENT_W * TILE)) + 1);
+        for (let s = s0; s <= s1; s++) { const t = terrainSegment(s); ctx.drawImage(t.canvas, t.x, 0); }
+    }
+
+    // ── BODIES: one 18x18 sprite per cell (3px margin for chamfers), keyed by its same-body neighbours ──
+    const MATS = () => ({
+        solid: [C.solid, C.solidHL, C.solidSH], spring: [C.spring, C.springHL, C.springDark],
+        booster: [C.booster, C.boosterHL, C.boosterDark], sticky: [C.sticky, C.stickyHL, C.stickyDark],
+        spike: [C.corpseSpike, C.corpseSpikeHL, C.corpseSpikeDark] });
+    const cellCache = new Map();
+    const MG = 3;
+    // nb: 8 flags [N,NE,E,SE,S,SW,W,NW] of same-body neighbours. age 0..1 (stone). ty: row for bedding colour.
+    function cellSprite(mat, nb, age, ty, face) {
+        const key = mat + '|' + nb.map(b => b ? 1 : 0).join('') + '|' + age + '|' + (age > 0 ? ty : '') + '|' + face;
+        let hit = cellCache.get(key); if (hit) return hit;
+        const pal = MATS()[mat] || MATS().solid; const base = hex(pal[0]), hl = hex(pal[1]), dk = hex(pal[2]);
+        // local 3x3 cell grid, our cell at (1,1)
+        const F = (dx, dy) => { if (dx === 0 && dy === 0) return true;
+            const idx = { '0,-1':0,'1,-1':1,'1,0':2,'1,1':3,'0,1':4,'-1,1':5,'-1,0':6,'-1,-1':7 }[dx + ',' + dy]; return !!nb[idx]; };
+        const S = TILE + MG * 2; const L = new Uint8Array(3 * TILE * 3 * TILE);   // local mask over 36x36
+        const setL = (x, y, v) => { if (x >= 0 && y >= 0 && x < 3 * TILE && y < 3 * TILE) L[y * 3 * TILE + x] = v; };
+        const inL = (x, y) => x >= 0 && y >= 0 && x < 3 * TILE && y < 3 * TILE && L[y * 3 * TILE + x] === 1;
+        for (let cy = -1; cy <= 1; cy++) for (let cx = -1; cx <= 1; cx++) if (F(cx, cy))
+            for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) setL((cx + 1) * TILE + x, (cy + 1) * TILE + y, 1);
+        const r = 2 + Math.floor(age * 2.5), ch = 2 + Math.floor(age * 1.5);
+        const mine = new Set();
+        for (const [vx, vy] of [[1,1],[2,1],[1,2],[2,2]]) {
+            const quad = { '-1,-1': F(vx-2, vy-2), '0,-1': F(vx-1, vy-2), '-1,0': F(vx-2, vy-1), '0,0': F(vx-1, vy-1) };
+            vertexEdits(quad, r, ch, (x, y) => setL(x, y, 0), (x, y, qx, qy) => {
+                // the chamfer lands in the empty cell; we own it only when that cell is diagonal to us
+                const ex = vx + qx, ey = vy + qy;   // empty cell in local cell coords (0..2)
+                if (ex !== 1 && ey !== 1) { setL(x, y, 1); mine.add(x + ',' + y); }
+            }, vx * TILE, vy * TILE);
+        }
+        const px = new Map();
+        for (let y = TILE - MG; y < 2 * TILE + MG; y++) for (let x = TILE - MG; x < 2 * TILE + MG; x++) {
+            const inside = x >= TILE && x < 2 * TILE && y >= TILE && y < 2 * TILE;
+            if (!inL(x, y) || (!inside && !mine.has(x + ',' + y))) continue;
+            const up = !inL(x, y-1), dn = !inL(x, y+1), lf = !inL(x-1, y), rt = !inL(x+1, y);
+            let c = base;
+            if (!inL(x, y-2) || !inL(x-2, y)) c = mix(base, hl, 0.55);
+            if (up || lf) c = hl;
+            if (!inL(x, y+2) || !inL(x+2, y)) c = mix(base, dk, 0.35);
+            if (dn || rt) c = dk;
+            if (age > 0) {
+                const wy = ty * TILE + (y - TILE);
+                c = mix(c, add(bandAt(wy)[0], 28), age * 0.4);
+                if (age > 0.4 && wy % 4 === 0 && !(up || dn || lf || rt)) c = add(c, -22);
+            }
+            px.set((x - TILE + MG) + ',' + (y - TILE + MG), c);
+        }
+        // material marks
+        const mk = mix(hl, base, age * 0.5); const P = (x, y) => px.set((x + MG) + ',' + (y + MG), mk);
+        if (mat === 'spring') { for (const [a, b] of [[3,3],[5,5],[3,7]]) for (let i = 0; i < 4; i++) P(a + i, b); }
+        if (mat === 'booster') { for (let yy = -2; yy <= 2; yy++) for (let xx = 4; xx < 8 - Math.abs(yy); xx++) P(xx, 6 + yy); }
+        if (mat === 'sticky') { P(3,8); P(4,8); P(3,9); P(4,9); P(7,9); P(3,2); P(4,2); P(5,2); }
+        if (face === 'dead') {
+            const fd = mix(dk, base, age * 0.25); const D = (x, y) => px.set((x + MG) + ',' + (y + MG), fd);
+            for (const [a, b] of [[2,3],[4,3],[3,4],[2,5],[4,5],[7,3],[9,3],[8,4],[7,5],[9,5]]) D(a, b);
+            for (let i = 4; i < 8; i++) D(i, 8);
+            if (age < 0.5) { px.set((6 + MG) + ',' + (9 + MG), hex('#E07080')); px.set((7 + MG) + ',' + (9 + MG), hex('#E07080')); }
+        }
+        const canvas = putPixels(makeCanvas(S, S), px);
+        hit = { canvas, shadow: shadowOf(canvas) }; cellCache.set(key, hit); return hit;
+    }
+    const NB8 = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
+    // how far a body has turned to stone: by how many deaths ago it landed
+    function stoneAge(block) {
+        const ago = (player.deathCount || 0) - (block.deathNum || 0);
+        return ago < 4 ? 0 : ago < 10 ? 0.3 : ago < 18 ? 0.6 : 0.9;
+    }
+    function corpseCell(x, y) {
+        const b = corpseGrid[y][x];
+        const nb = NB8.map(([dx, dy]) => { const o = corpseGrid[y + dy] && corpseGrid[y + dy][x + dx];
+            return !!(o && o.deathNum === b.deathNum && o.mat === b.mat && !o.clearing); });
+        return cellSprite(b.mat, nb, stoneAge(b), y, b.eyes ? 'dead' : '');
+    }
+    function shapeCellSprite(cells, i, mat, face) {
+        const [cx, cy] = cells[i]; const set = new Set(cells.map(c => c[0] + ',' + c[1]));
+        const nb = NB8.map(([dx, dy]) => set.has((cx + dx) + ',' + (cy + dy)));
+        return cellSprite(mat, nb, 0, 0, face);
+    }
+
+    // ── SPIKES: red crystal clusters. Prism blades with sharp 1px points, lit left / dark right,
+    // glint only near the tip, mass at the base. Floor = up, ceiling = down (stalactites), floating = left. ──
+    const CR = { lit: hex('#FF5A5A'), mid: hex('#D42838'), dark: hex('#6E0E1C'), ridge: hex('#FFC8B8'), tip: hex('#FFF0E8'), root: hex('#2A1020') };
+    const spikeCache = new Map();
+    function blade(px, bx, by, widths, leanEvery, leanDir, up) {
+        const n = widths.length, d = up ? -1 : 1;
+        for (let k = 0; k < n; k++) {
+            const w = widths[n - 1 - k], fromTip = n - 1 - k, shift = leanEvery ? Math.floor(k / leanEvery) * leanDir : 0;
+            const cx = bx + shift, y = by + d * k, h = Math.floor(w / 2), glint = fromTip <= 4;
+            for (let i = 0; i < w; i++) {
+                const X = cx - h + i; let c;
+                if (w === 1) c = fromTip === 0 ? CR.tip : (fromTip < 3 ? CR.ridge : CR.lit);
+                else if (w === 3) c = [CR.lit, glint ? CR.ridge : CR.mid, CR.dark][i];
+                else if (w === 5) c = [CR.lit, CR.lit, glint ? CR.ridge : CR.mid, CR.dark, CR.dark][i];
+                else c = [CR.lit, CR.lit, CR.lit, CR.mid, CR.dark, CR.dark, CR.dark][i];
+                px.set(X + ',' + y, c);
+            }
+        }
+    }
+    function spikeSprite(kind, variant) {
+        const key = kind + variant; let hit = spikeCache.get(key); if (hit) return hit;
+        let seed = variant * 31 + (kind === 'down' ? 99 : 7) + 1; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+        const pick = a => a[Math.floor(rnd() * a.length)];
+        const px = new Map(); const up = kind !== 'down';
+        const base = up ? TILE - 1 : 0;
+        if (up) {
+            blade(px, 2, base, [1,1,1,3,3,3,5,5].slice(-pick([7,8])), 3, -1, true);
+            blade(px, 9, base, [1,1,1,3,3,3,3,5,5].slice(-pick([8,9])), 3, 1, true);
+            blade(px, 6, base, [1,1,1,3,3,3,5,5,5,5,7,7].slice(-pick([11,12])), 0, 0, true);
+        } else {
+            blade(px, 2, base, [1,1,1,1,3,3,3,3,3,3].slice(-pick([8,10])), 0, 0, false);
+            blade(px, 9, base, [1,1,1,3,3,3,3].slice(-pick([5,7])), 0, 0, false);
+            blade(px, 6, base, [1,1,1,1,3,3,3,3,3,3,3,3,5,5].slice(-pick([12,14])), 0, 0, false);
+        }
+        for (let x = 0; x < TILE; x++) px.set(x + ',' + base, CR.root);
+        let out = new Map();
+        if (kind === 'left') {   // transpose the up sprite: tip at x=0, the lit face ends up on top
+            for (const [k, v] of px) { const [x, y] = k.split(',').map(Number); out.set(y + ',' + x, v); }
+        } else out = px;
+        const S = TILE + 2;   // stalactite tips may hang past the tile
+        const canvas = putPixels(makeCanvas(TILE, S), out);
+        hit = { canvas, shadow: shadowOf(canvas) }; spikeCache.set(key, hit); return hit;
+    }
+    function spikeKind(y) { return y <= 1 ? 'down' : (y >= levelH - 2 ? 'up' : 'left'); }
+
+    // ── BATS (were buzzsaws): same path, same hitbox. Crimson wings on red finger bones, plum body, gold eyes. ──
+    const BATPAL = { k: hex('#2E1A34'), K: hex('#5A3A62'), e: hex('#FFE070'), f: hex('#FFF0E8'),
+        m: hex('#7A1830'), M: hex('#A82438'), b: hex('#F04848'), o: hex('#180C1C') };
+    const BAT_FRAMES = {
+        up: ["..b.............b..","..bb...........bb..","..bmb..K...K..bmb..","...bmb.KK.KK.bmb...","...bMmbKKKKKbmMb...",
+             "....bMmkekekmMb....","....bmmkkfkkmmb....",".....bmokkkomb.....","......b.kkk.b......",".........o........."],
+        spread: [".......K...K.......",".......KK.KK.......","..bb...KKKKK...bb..",".bMMbbbkekekbbbMMb.","bMMmmmmkkfkkmmmmMMb",
+             "bmmbmmmkkkkkmmmbmmb",".mmbmmbokkkobmmbmm.",".m.bm.b..o..b.mb.m.","...b...........b..."],
+        down: [".......K...K.......",".......KK.KK.......",".......KKKKK.......","....bbbkekekbbb....","..bbMmmkkfkkmmMbb..",
+             ".bMmmbmkkkkkmbmmMb.","bMmmbmmokkkommbmmMb","bmmbmmb..o..bmmbmmb","mm.bm.b.....b.mb.mm","m..b...........b..m"] };
+    const batCache = {};
+    function batSprite(f) {
+        if (batCache[f]) return batCache[f];
+        const rows = BAT_FRAMES[f], px = new Map();
+        rows.forEach((row, j) => { const firstK = row.indexOf('k');
+            for (let i = 0; i < row.length; i++) { const ch = row[i]; if (ch === '.') continue;
+                let c = BATPAL[ch];
+                if (ch === 'k' && i === firstK) c = BATPAL.K;
+                if (ch === 'K' && (i + 1 >= row.length || row[i + 1] === '.') && j < 3) c = BATPAL.k;
+                px.set(i + ',' + j, c); } });
+        const canvas = putPixels(makeCanvas(19, 10), px);
+        return (batCache[f] = { canvas, shadow: shadowOf(canvas) });
+    }
+    const BAT_CYCLE = ['up', 'spread', 'down', 'spread'];
+    function batFrame(saw) { return batSprite(BAT_CYCLE[Math.floor(performance.now() / 110 + (saw.phase || 0) * 4) % 4]); }
+
+    return { drawBackground, drawTerrain, clearTerrain, corpseCell, shapeCellSprite, cellSprite, stoneAge,
+             spikeSprite, spikeKind, batFrame, SHADOW, MG, NB8 };
+})();
+
 function draw() {
     ctx.fillStyle = C.bg;
     ctx.fillRect(0, 0, W, H);
+    ART.drawBackground(ctx, cam.x, W, H);
 
     ctx.save();
     ctx.translate(-Math.floor(cam.x + cam.sx), -Math.floor(cam.y + cam.sy));
@@ -2809,54 +3097,26 @@ function draw() {
     const tt = Math.max(0, Math.floor(cam.y / TILE) - 1);
     const tb = Math.min(levelH - 1, Math.floor((cam.y + H) / TILE) + 1);
 
-    // Terrain tiles
-    for (let y = tt; y <= tb; y++) {
-        for (let x = tl; x <= tr; x++) {
-            if (!level[y] || level[y][x] === undefined) continue;
-            const t = level[y][x];
-            const px = x * TILE;
-            const py = y * TILE;
-
-            if (t === 1) {
-                ctx.fillStyle = C.tile;
-                ctx.fillRect(px, py, TILE, TILE);
-                ctx.fillStyle = C.tileHL;
-                ctx.fillRect(px, py, TILE, 1);
-                ctx.fillRect(px, py, 1, TILE);
-                ctx.fillStyle = C.tileSH;
-                ctx.fillRect(px, py + TILE - 1, TILE, 1);
-                ctx.fillRect(px + TILE - 1, py, 1, TILE);
-            } else if (t === 2) {
-                // Directional spikes based on position
-                ctx.fillStyle = C.spike;
-                ctx.beginPath();
-                if (y <= 1) {
-                    // Ceiling → point DOWN
-                    ctx.moveTo(px + 1, py);
-                    ctx.lineTo(px + TILE/2, py + TILE - 2);
-                    ctx.lineTo(px + TILE - 1, py);
-                    ctx.fill();
-                    ctx.fillStyle = '#F08060';
-                    ctx.fillRect(px + TILE/2 - 0.5, py + TILE - 4, 1, 2);
-                } else if (y >= levelH - 2) {
-                    // Floor → point UP
-                    ctx.moveTo(px + 1, py + TILE);
-                    ctx.lineTo(px + TILE/2, py + 2);
-                    ctx.lineTo(px + TILE - 1, py + TILE);
-                    ctx.fill();
-                    ctx.fillStyle = '#F08060';
-                    ctx.fillRect(px + TILE/2 - 0.5, py + 2, 1, 2);
-                } else {
-                    // Floating → point LEFT (toward player)
-                    ctx.moveTo(px + TILE, py + 1);
-                    ctx.lineTo(px + 2, py + TILE/2);
-                    ctx.lineTo(px + TILE, py + TILE - 1);
-                    ctx.fill();
-                    ctx.fillStyle = '#F08060';
-                    ctx.fillRect(px + 2, py + TILE/2 - 0.5, 2, 1);
-                }
-            }
+    // Drop shadows (light upper-left -> down-right) for everything in front of the back plane.
+    // Drawn before the rock so they only show on the sky and the far cliff.
+    {
+        const sh = (spr, x, y) => { ctx.globalAlpha = 0.5; ctx.drawImage(spr.shadow, x + 3, y + 3); ctx.globalAlpha = 0.22; ctx.drawImage(spr.shadow, x + 2, y + 2); };
+        for (let y = tt; y <= tb; y++) for (let x = tl; x <= tr; x++) {
+            if (level[y] && level[y][x] === 2) sh(ART.spikeSprite(ART.spikeKind(y), x % 4), x * TILE, y * TILE);
+            if (corpseGrid[y] && corpseGrid[y][x]) sh(ART.corpseCell(x, y), x * TILE - ART.MG, y * TILE - ART.MG);
         }
+        for (const saw of buzzsaws) sh(ART.batFrame(saw), Math.round(saw.x) - 9, Math.round(saw.y) - 5);
+        if (!player.dead) {
+            const cells = getCells(player.shape, player.rotation);
+            for (let i = 0; i < cells.length; i++) sh(ART.shapeCellSprite(cells, i, player.material, ''), Math.round(player.x + cells[i][0] * TILE) - ART.MG, Math.round(player.y + cells[i][1] * TILE) - ART.MG);
+        }
+        ctx.globalAlpha = 1;
+    }
+    // The rock (cached per segment, with its own drop shadow baked in)
+    ART.drawTerrain(ctx, cam.x, W);
+    // Spikes: red crystal clusters
+    for (let y = tt; y <= tb; y++) for (let x = tl; x <= tr; x++) {
+        if (level[y] && level[y][x] === 2) ctx.drawImage(ART.spikeSprite(ART.spikeKind(y), x % 4).canvas, x * TILE, y * TILE);
     }
 
     // Corpse grid blocks
@@ -2877,62 +3137,7 @@ function draw() {
                 ctx.globalAlpha = 1;
                 continue;
             }
-            // Block body
-            ctx.fillStyle = matColor(block.mat);
-            ctx.fillRect(px, py, TILE, TILE);
-            // Highlight top/left
-            ctx.fillStyle = matHL(block.mat);
-            ctx.fillRect(px, py, TILE, 1);
-            ctx.fillRect(px, py, 1, TILE);
-            // Shadow bottom/right
-            ctx.fillStyle = matDark(block.mat);
-            ctx.fillRect(px, py + TILE - 1, TILE, 1);
-            ctx.fillRect(px + TILE - 1, py, 1, TILE);
-
-            // Material decoration (spike material becomes terrain, never a corpse block)
-            if (block.mat === 'spring') {
-                // Zigzag spring coil — chunky 2px-tall rungs
-                ctx.fillStyle = C.springHL;
-                ctx.fillRect(px + 2, py + 2, 4, 2);
-                ctx.fillRect(px + 6, py + 5, 4, 2);
-                ctx.fillRect(px + 2, py + 8, 4, 2);
-            } else if (block.mat === 'booster') {
-                ctx.fillStyle = C.boosterHL;
-                ctx.beginPath();
-                ctx.moveTo(px + 9, py + TILE/2);
-                ctx.lineTo(px + 4, py + TILE/2 - 3);
-                ctx.lineTo(px + 4, py + TILE/2 + 3);
-                ctx.fill();
-            } else if (block.mat === 'sticky') {
-                // Gum drips
-                ctx.fillStyle = C.stickyHL;
-                ctx.fillRect(px + 2, py + 7, 2, 3);
-                ctx.fillRect(px + 7, py + 8, 2, 2);
-                ctx.fillRect(px + 3, py + 2, 5, 1);
-            }
-
-            // Dead face — X eyes + tongue out
-            if (block.eyes) {
-                ctx.fillStyle = matDark(block.mat);
-                // Left eye X
-                ctx.fillRect(px + 1, py + 1, 1, 1);
-                ctx.fillRect(px + 3, py + 1, 1, 1);
-                ctx.fillRect(px + 2, py + 2, 1, 1);
-                ctx.fillRect(px + 1, py + 3, 1, 1);
-                ctx.fillRect(px + 3, py + 3, 1, 1);
-                // Right eye X
-                ctx.fillRect(px + 7, py + 1, 1, 1);
-                ctx.fillRect(px + 9, py + 1, 1, 1);
-                ctx.fillRect(px + 8, py + 2, 1, 1);
-                ctx.fillRect(px + 7, py + 3, 1, 1);
-                ctx.fillRect(px + 9, py + 3, 1, 1);
-                // Mouth line
-                ctx.fillRect(px + 3, py + 6, 5, 1);
-                // Tongue blep
-                ctx.fillStyle = '#E07080';
-                ctx.fillRect(px + 6, py + 7, 2, 2);
-            }
-
+            ctx.drawImage(ART.corpseCell(x, y).canvas, px - ART.MG, py - ART.MG);
             ctx.globalAlpha = 1;
         }
     }
@@ -2942,14 +3147,8 @@ function draw() {
         for (const cell of fallingGroup.cells) {
             const px = cell.x * TILE;
             const py = (cell.y + fallingGroup.drop) * TILE;
-            ctx.fillStyle = matColor(cell.mat);
-            ctx.fillRect(px, py, TILE, TILE);
-            ctx.fillStyle = matHL(cell.mat);
-            ctx.fillRect(px, py, TILE, 1);
-            ctx.fillRect(px, py, 1, TILE);
-            ctx.fillStyle = matDark(cell.mat);
-            ctx.fillRect(px, py + TILE - 1, TILE, 1);
-            ctx.fillRect(px + TILE - 1, py, 1, TILE);
+            const gcells = fallingGroup.cells.map(c => [c.x, c.y]);
+            ctx.drawImage(ART.shapeCellSprite(gcells, fallingGroup.cells.indexOf(cell), cell.mat, '').canvas, px - ART.MG, Math.round(py) - ART.MG);
             // Kawaii face on the falling piece (scared!)
             if (cell.eyes) {
                 ctx.fillStyle = matDark(cell.mat);
@@ -2981,26 +3180,10 @@ function draw() {
         ctx.globalAlpha = 1;
     }
 
-    // Buzzsaws
+    // Bats (they were buzzsaws: same path, same 12px hitbox)
     for (const saw of buzzsaws) {
         if (saw.x - saw.r < cam.x - 30 || saw.x + saw.r > cam.x + W + 30) continue;
-        ctx.fillStyle = C.saw;
-        ctx.beginPath();
-        ctx.arc(saw.x, saw.y, saw.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = C.sawBlade;
-        for (let i = 0; i < 4; i++) {
-            const a = saw.spin + i * Math.PI / 2;
-            ctx.fillRect(
-                saw.x + Math.cos(a) * (saw.r - 2) - 1,
-                saw.y + Math.sin(a) * (saw.r - 2) - 1,
-                2, 2
-            );
-        }
-        ctx.fillStyle = '#281820';
-        ctx.beginPath();
-        ctx.arc(saw.x, saw.y, 2, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.drawImage(ART.batFrame(saw).canvas, Math.round(saw.x) - 9, Math.round(saw.y) - 5);
     }
 
     // Moving platforms
@@ -3083,6 +3266,30 @@ function draw() {
         ctx.globalAlpha = 1;
     }
 
+    // Cast shadow of the live piece on whatever is below it, along the light (1 right : 2 down),
+    // strongest close up and fading with height: it doubles as a landing marker.
+    if (!player.dead) {
+        const cells = getCells(player.shape, player.rotation);
+        const occ = new Set(cells.map(c => c[0] + ',' + c[1]));
+        ctx.fillStyle = 'rgb(10,6,24)';
+        for (const [cx, cy] of cells) {
+            if (occ.has(cx + ',' + (cy + 1))) continue;
+            for (let k = 0; k < TILE; k++) {
+                let fx = player.x + cx * TILE + k, fy = player.y + (cy + 1) * TILE, dist = 0;
+                while (dist < 160) {
+                    if (tileIsSolid(Math.floor(fx / TILE), Math.floor(fy / TILE))) break;
+                    fx += 0.5; fy += 1; dist++;
+                }
+                if (dist >= 160 || dist === 0) continue;
+                const a = Math.max(0.35, 0.75 - dist / 160);
+                ctx.globalAlpha = a; ctx.fillRect(Math.floor(fx), Math.floor(fy), 1, 1);
+                ctx.globalAlpha = a * 0.8; ctx.fillRect(Math.floor(fx), Math.floor(fy) + 1, 1, 1);
+                ctx.globalAlpha = a * 0.45; ctx.fillRect(Math.floor(fx), Math.floor(fy) + 2, 1, 1);
+            }
+        }
+        ctx.globalAlpha = 1;
+    }
+
     // Player tetromino
     if (!player.dead) {
         const cells = getCells(player.shape, player.rotation);
@@ -3103,19 +3310,9 @@ function draw() {
             const drawW = TILE * sx;
             const drawH = TILE * sy;
 
-            // Body
-            ctx.fillStyle = matColor(mat);
-            ctx.fillRect(drawX, drawY, drawW, drawH);
-
-            // Highlight top/left
-            ctx.fillStyle = matHL(mat);
-            ctx.fillRect(drawX, drawY, drawW, 1);
-            ctx.fillRect(drawX, drawY, 1, drawH);
-
-            // Shadow bottom/right
-            ctx.fillStyle = matDark(mat);
-            ctx.fillRect(drawX, drawY + drawH - 1, drawW, 1);
-            ctx.fillRect(drawX + drawW - 1, drawY, 1, drawH);
+            // Body: one shape (rounded outside corners, chamfered inside), squashed around its centre
+            ctx.drawImage(ART.shapeCellSprite(cells, i, mat, '').canvas,
+                drawX - ART.MG * sx, drawY - ART.MG * sy, (TILE + ART.MG * 2) * sx, (TILE + ART.MG * 2) * sy);
 
             // Eyes on first cell — kawaii alive!
             if (i === 0) {
@@ -3160,25 +3357,6 @@ function draw() {
                     ctx.lineTo(drawX + 2, drawY + drawH/2);
                     ctx.lineTo(drawX + drawW, drawY + drawH - 1);
                     ctx.fill();
-                } else if (mat === 'spring') {
-                    // Zigzag spring coil — chunky 2px-tall rungs
-                    ctx.fillStyle = C.springHL;
-                    ctx.fillRect(drawX + 2, drawY + 2, 4, 2);
-                    ctx.fillRect(drawX + 6, drawY + 5, 4, 2);
-                    ctx.fillRect(drawX + 2, drawY + 8, 4, 2);
-                } else if (mat === 'booster') {
-                    ctx.fillStyle = C.boosterHL;
-                    ctx.beginPath();
-                    const d = player.facing;
-                    ctx.moveTo(drawX + drawW/2 + d * 3.5, drawY + drawH/2);
-                    ctx.lineTo(drawX + drawW/2 - d * 2, drawY + drawH/2 - 2.5);
-                    ctx.lineTo(drawX + drawW/2 - d * 2, drawY + drawH/2 + 2.5);
-                    ctx.fill();
-                } else if (mat === 'sticky') {
-                    ctx.fillStyle = C.stickyHL;
-                    ctx.fillRect(drawX + 2, drawY + 7, 2, 3);
-                    ctx.fillRect(drawX + 7, drawY + 8, 2, 2);
-                    ctx.fillRect(drawX + 3, drawY + 2, 5, 1);
                 }
             }
         }
