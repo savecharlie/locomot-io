@@ -173,6 +173,12 @@ const cleanMode = _params.has('clean'); // ?clean hides all HUD for screenshots
 const GRAVITY = 700;
 const JUMP_FORCE = -280;
 const RUN_SPEED = 100;
+// Speed settings (Ivy, Dec 1 2026: "difficulty settings that make you slide faster. And you could even switch mid
+// level." / "Current speed is chill"). Only the auto-run speed changes. Keys 1/2/3 any time; a row in the pause menu.
+const SPEEDS = [{ name: 'CHILL', m: 1.0 }, { name: 'NORMAL', m: 1.25 }, { name: 'FAST', m: 1.5 }];
+let speedIdx = 0;
+try { const v = parseInt(localStorage.getItem('sediment_speed'), 10); if (v >= 0 && v < SPEEDS.length) speedIdx = v; } catch (e) {}
+function runSpeed() { return RUN_SPEED * SPEEDS[speedIdx].m; }
 const WALL_SLIDE_SPEED = 40;
 const MIN_DISTANCE_FOR_CORPSE = 12; // tiles from spawn before death leaves blocks
 const MIN_DISTANCE_FOR_SPIKE_CORPSE = 22; // spike corpses pushed even further
@@ -814,6 +820,17 @@ let pendingClears = []; // {cells:[{x,y}], timer:0.35} — flash before delete
 let timeSlowTimer = 0; // brief time-slow for quake juice
 let encounterLabels = []; // [{text, x, y, color, timer}] — first-encounter pop-ups
 
+function setSpeed(i) {
+    i = Math.max(0, Math.min(SPEEDS.length - 1, i));
+    if (i === speedIdx) return;
+    speedIdx = i;
+    try { localStorage.setItem('sediment_speed', String(i)); } catch (e) {}
+    if (started && !player.dead) {
+        if (player.boostTimer <= 0 && !player.stuck) player.vx = runSpeed();
+        encounterLabel(SPEEDS[i].name, player.x + getShapeCenterX(player.shape, player.rotation), player.y - 4, C.player);
+    }
+}
+
 function encounterLabel(text, x, y, color) {
     encounterLabels.push({ text, x, y, color, timer: 1.5 });
 }
@@ -1293,7 +1310,7 @@ function initLevel(lvl) {
     const _spawnBounds = shapeBounds(player.shape, 0);
     player.y = (spawnH - 2 - _spawnBounds.maxR) * TILE;
     player.spawnX = player.x;
-    player.vx = RUN_SPEED;
+    player.vx = runSpeed();
     player.vy = 0;
     player.dead = false;
     player.distance = 0;
@@ -1549,7 +1566,7 @@ function onQuake(clearCells) {
         }
         player.x = maxX * TILE;
         player.y = (resY - 2) * TILE; // above the cleared row
-        player.vx = RUN_SPEED;
+        player.vx = runSpeed();
         player.vy = -200; // pop up dramatically
         player.dead = false;
         player.deathTimer = 0;
@@ -1760,7 +1777,7 @@ function respawn() {
     const bounds = shapeBounds(player.shape, 0);
     player.y = (h - 2 - bounds.maxR) * TILE;
     player.spawnX = player.x;
-    player.vx = RUN_SPEED;
+    player.vx = runSpeed();
     player.vy = 0;
     player.dead = false;
     player.onGround = false;
@@ -1788,6 +1805,7 @@ let _muteBtnBounds = null;
 let _volDownBounds = null;
 let _volUpBounds = null;
 let _sfxBtnBounds = null;
+let _speedLeftBounds = null, _speedRightBounds = null;
 let _hapticBtnBounds = null;
 let _levelLeftBounds = null;
 let _levelRightBounds = null;
@@ -1911,6 +1929,9 @@ canvas.addEventListener('touchend', (e) => {
                         return;
                     }
                 }
+                for (const [b, d] of [[_speedLeftBounds, -1], [_speedRightBounds, 1]]) {
+                    if (b && tapX >= b.x && tapX <= b.x + b.w && tapY >= b.y && tapY <= b.y + b.h) { setSpeed(speedIdx + d); return; }
+                }
                 if (_volDownBounds) {
                     const b = _volDownBounds;
                     if (tapX >= b.x && tapX <= b.x + b.w && tapY >= b.y && tapY <= b.y + b.h) {
@@ -1983,6 +2004,9 @@ document.addEventListener('keydown', (e) => {
     if (e.code === 'ArrowRight' || e.code === 'KeyD') doRotateCW();
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') doRotateCCW();
     if (e.code === 'KeyR') hardReset();
+    if (e.code === 'Digit1' || e.code === 'Numpad1') setSpeed(0);
+    if (e.code === 'Digit2' || e.code === 'Numpad2') setSpeed(1);
+    if (e.code === 'Digit3' || e.code === 'Numpad3') setSpeed(2);
     if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
     if (e.code === 'KeyN' && paused) restartLevel();
     if (e.code === 'KeyM') toggleMusicMute();
@@ -2079,6 +2103,9 @@ canvas.addEventListener('click', (e) => {
                 pauseLevelRight();
                 return;
             }
+        }
+        for (const [b, d] of [[_speedLeftBounds, -1], [_speedRightBounds, 1]]) {
+            if (b && clickX >= b.x && clickX <= b.x + b.w && clickY >= b.y && clickY <= b.y + b.h) { setSpeed(speedIdx + d); return; }
         }
         if (_volDownBounds) {
             const b = _volDownBounds;
@@ -2299,7 +2326,7 @@ function update(dt) {
 
     // Auto-run
     if (player.boostTimer <= 0) {
-        player.vx = RUN_SPEED;
+        player.vx = runSpeed();
         player.facing = 1;
     }
 
@@ -3488,7 +3515,7 @@ function draw() {
     ctx.font = '7px monospace';
     const totalDist = getSegmentsForLevel(currentLevel) * SEGMENT_W;
     const progress = Math.min(100, Math.floor(player.distance / totalDist * 100));
-    const deathStr = `${progress}%  deaths: ${player.deathCount}`;
+    const deathStr = `${progress}%  deaths: ${player.deathCount}${speedIdx ? '  ' + SPEEDS[speedIdx].name : ''}`;
     // Flash gold during quake invincibility
     if (player.quakeTimer > 0) {
         ctx.fillStyle = `rgba(232,168,56,${0.5 + 0.5 * Math.sin(performance.now() / 80)})`;
@@ -3829,7 +3856,7 @@ function draw() {
         ctx.fillRect(0, 0, W, H);
 
         // Vertically center the entire menu block
-        const menuH = supportsVibrate ? 115 : 97;
+        const menuH = supportsVibrate ? 133 : 115;
         const menuTop = (H - menuH) / 2;
 
         ctx.fillStyle = C.text;
@@ -3897,7 +3924,25 @@ function draw() {
         }
 
         // Music volume row: [  -  ] MUSIC XX% [  +  ]
-        const volY = menuTop + 78;
+        // Speed row: [ < ] SPEED NAME [ > ]
+        {
+            const spY = menuTop + 78, bw = 16, bh = 14, lw = 70, sx0 = W/2 - (bw * 2 + lw) / 2;
+            const canL = speedIdx > 0, canR = speedIdx < SPEEDS.length - 1;
+            for (const [bx, can, ch] of [[sx0, canL, '<'], [sx0 + bw + lw, canR, '>']]) {
+                ctx.fillStyle = can ? 'rgba(240,168,48,0.2)' : 'rgba(216,208,192,0.05)';
+                ctx.fillRect(bx, spY - bh/2, bw, bh);
+                ctx.strokeStyle = can ? 'rgba(240,168,48,0.5)' : 'rgba(216,208,192,0.15)';
+                ctx.lineWidth = 1; ctx.strokeRect(bx, spY - bh/2, bw, bh);
+                ctx.fillStyle = can ? C.player : 'rgba(216,208,192,0.2)';
+                ctx.font = '8px monospace'; ctx.fillText(ch, bx + bw/2, spY + 3);
+            }
+            ctx.fillStyle = 'rgba(240,168,48,0.85)'; ctx.font = '6px monospace';
+            ctx.fillText('SPEED ' + SPEEDS[speedIdx].name, sx0 + bw + lw/2, spY + 2);
+            _speedLeftBounds = { x: sx0, y: spY - bh/2, w: bw, h: bh };
+            _speedRightBounds = { x: sx0 + bw + lw, y: spY - bh/2, w: bw, h: bh };
+        }
+
+        const volY = menuTop + 96;
         const volBtnW = 16, volBtnH = 14;
         const volLabelW = 70;
         const volTotalW = volBtnW + volLabelW + volBtnW;
@@ -3934,7 +3979,7 @@ function draw() {
         _volUpBounds = { x: plusX, y: volY - volBtnH/2, w: volBtnW, h: volBtnH };
 
         // SFX toggle button
-        const sfxY = menuTop + 94;
+        const sfxY = menuTop + 112;
         const sfxW = 70, sfxH = 14;
         const sfxX = W/2 - sfxW/2;
         ctx.fillStyle = sfxMuted ? 'rgba(200,56,72,0.2)' : 'rgba(88,184,72,0.2)';
@@ -3950,7 +3995,7 @@ function draw() {
 
         // Haptics toggle button (only show on devices that support it)
         if (supportsVibrate) {
-            const hapY = menuTop + 110;
+            const hapY = menuTop + 128;
             const hapW = 70, hapH = 14;
             const hapX = W/2 - hapW/2;
             ctx.fillStyle = hapticsEnabled ? 'rgba(88,144,208,0.2)' : 'rgba(200,56,72,0.2)';
@@ -3980,6 +4025,8 @@ function draw() {
         _hapticBtnBounds = null;
         _levelLeftBounds = null;
         _levelRightBounds = null;
+        _speedLeftBounds = null;
+        _speedRightBounds = null;
     }
 }
 
