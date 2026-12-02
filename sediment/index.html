@@ -175,9 +175,11 @@ const JUMP_FORCE = -280;
 const RUN_SPEED = 100;
 // Speed settings (Ivy, Dec 1 2026: "difficulty settings that make you slide faster. And you could even switch mid
 // level." / "Current speed is chill"). Only the auto-run speed changes. Keys 1/2/3 any time; a row in the pause menu.
-const SPEEDS = [{ name: 'CHILL', m: 1.0 }, { name: 'NORMAL', m: 1.25 }, { name: 'FAST', m: 1.5 }];
-let speedIdx = 0;
-try { const v = parseInt(localStorage.getItem('sediment_speed'), 10); if (v >= 0 && v < SPEEDS.length) speedIdx = v; } catch (e) {}
+// Ivy, later: "Fast should be the game I think. With a harder mode than that." -> the old FAST (1.5x) is NORMAL and
+// the default; CHILL keeps the original speed; FAST is the hard mode. New storage key so old picks don't carry over.
+const SPEEDS = [{ name: 'CHILL', m: 1.0 }, { name: 'NORMAL', m: 1.5 }, { name: 'FAST', m: 1.8 }];
+let speedIdx = 1;
+try { const v = parseInt(localStorage.getItem('sediment_speed2'), 10); if (v >= 0 && v < SPEEDS.length) speedIdx = v; } catch (e) {}
 function runSpeed() { return RUN_SPEED * SPEEDS[speedIdx].m; }
 const WALL_SLIDE_SPEED = 40;
 const MIN_DISTANCE_FOR_CORPSE = 12; // tiles from spawn before death leaves blocks
@@ -824,7 +826,7 @@ function setSpeed(i) {
     i = Math.max(0, Math.min(SPEEDS.length - 1, i));
     if (i === speedIdx) return;
     speedIdx = i;
-    try { localStorage.setItem('sediment_speed', String(i)); } catch (e) {}
+    try { localStorage.setItem('sediment_speed2', String(i)); } catch (e) {}
     if (started && !player.dead) {
         if (player.boostTimer <= 0 && !player.stuck) player.vx = runSpeed();
         encounterLabel(SPEEDS[i].name, player.x + getShapeCenterX(player.shape, player.rotation), player.y - 4, C.player);
@@ -3556,7 +3558,7 @@ function draw() {
     ctx.font = '7px monospace';
     const totalDist = getSegmentsForLevel(currentLevel) * SEGMENT_W;
     const progress = Math.min(100, Math.floor(player.distance / totalDist * 100));
-    const deathStr = `${progress}%  deaths: ${player.deathCount}${speedIdx ? '  ' + SPEEDS[speedIdx].name : ''}`;
+    const deathStr = `${progress}%  deaths: ${player.deathCount}${speedIdx !== 1 ? '  ' + SPEEDS[speedIdx].name : ''}`;
     // Flash gold during quake invincibility
     if (player.quakeTimer > 0) {
         ctx.fillStyle = `rgba(232,168,56,${0.5 + 0.5 * Math.sin(performance.now() / 80)})`;
@@ -3652,7 +3654,7 @@ function draw() {
         ctx.fillStyle = 'rgba(232,168,56,0.45)'; ctx.font = '7px monospace';
         ctx.fillText('you can change it any time', W/2, H/2 - 18);
         const bw = 54, bh = 24, gap = 8, x0 = W/2 - (bw * 3 + gap * 2) / 2, by = H/2 - 6;
-        const sub = ['the classic', 'quicker', 'fastest'];
+        const sub = ['slower', 'the game', 'hard'];
         _speedBtnBounds = [];
         for (let i = 0; i < 3; i++) {
             const bx = x0 + i * (bw + gap), on = i === speedIdx;
