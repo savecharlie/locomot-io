@@ -3013,15 +3013,17 @@ const ART = (() => {
             px.set((x - TILE + MG) + ',' + (y - TILE + MG), c);
         }
         // material marks
-        const mk = mix(hl, base, age * 0.5); const P = (x, y) => px.set((x + MG) + ',' + (y + MG), mk);
+        // the face square carries only the face (marks under a face read as clutter)
+        const mk = mix(hl, base, age * 0.5); const P = (x, y) => { if (!face) px.set((x + MG) + ',' + (y + MG), mk); };
         if (mat === 'spring') { for (const [a, b] of [[3,3],[5,5],[3,7]]) for (let i = 0; i < 4; i++) P(a + i, b); }
         if (mat === 'booster') { for (let yy = -2; yy <= 2; yy++) for (let xx = 4; xx < 8 - Math.abs(yy); xx++) P(xx, 6 + yy); }
         if (mat === 'sticky') { P(3,8); P(4,8); P(3,9); P(4,9); P(7,9); P(3,2); P(4,2); P(5,2); }
         if (face === 'dead') {
             const fd = mix(dk, base, age * 0.25); const D = (x, y) => px.set((x + MG) + ',' + (y + MG), fd);
-            for (const [a, b] of [[2,3],[4,3],[3,4],[2,5],[4,5],[7,3],[9,3],[8,4],[7,5],[9,5]]) D(a, b);
-            for (let i = 4; i < 8; i++) D(i, 8);
-            if (age < 0.5) { px.set((6 + MG) + ',' + (9 + MG), hex('#E07080')); px.set((7 + MG) + ',' + (9 + MG), hex('#E07080')); }
+            // bigger face (Ivy, Dec 1 2026: "We can try bigger faces"): 4x4 X eyes, 6-wide mouth, 2x2 tongue
+            for (const ox of [1, 7]) for (let k = 0; k < 4; k++) { D(ox + k, 2 + k); D(ox + 3 - k, 2 + k); }
+            for (let i = 3; i < 9; i++) D(i, 8);
+            if (age < 0.5) for (const [a, b] of [[6,9],[7,9],[6,10],[7,10]]) px.set((a + MG) + ',' + (b + MG), hex('#E07080'));
         }
         const canvas = putPixels(makeCanvas(S, S), px);
         hit = { canvas, shadow: shadowOf(canvas) }; cellCache.set(key, hit); return hit;
@@ -3170,7 +3172,40 @@ const ART = (() => {
     const BAT_CYCLE = ['up', 'spread', 'down', 'spread'];
     function batFrame(saw) { return batSprite(BAT_CYCLE[Math.floor(performance.now() / 110 + (saw.phase || 0) * 4) % 4]); }
 
-    return { drawBackground, drawTerrain, clearTerrain, corpseCell, shapeCellSprite, cellSprite, stoneAge,
+    // ── MOVING PLATFORMS: a slab of the same banded rock, rounded corners, lit lip, undercut,
+    // left end lit / right end shaded, direction arrows carved in lighter stone ──
+    const platCache = {};
+    function platformSprite(w, vertical) {
+        const key = w + (vertical ? 'v' : 'h'); if (platCache[key]) return platCache[key];
+        const Wp = w * TILE, Hp = TILE, r = 3, px = new Map();
+        const inS = (x, y) => {
+            if (x < 0 || y < 0 || x >= Wp || y >= Hp) return false;
+            for (const [cx, cy] of [[r, r], [Wp - 1 - r, r], [r, Hp - 1 - r], [Wp - 1 - r, Hp - 1 - r]]) {
+                const ox = x < r ? r - x - 0.5 : (x > Wp - 1 - r ? x - (Wp - 1 - r) + 0.5 : 0);
+                const oy = y < r ? r - y - 0.5 : (y > Hp - 1 - r ? y - (Hp - 1 - r) + 0.5 : 0);
+                if (ox > 0 && oy > 0 && ox * ox + oy * oy > r * r) return false;
+            }
+            return true; };
+        for (let y = 0; y < Hp; y++) for (let x = 0; x < Wp; x++) {
+            if (!inS(x, y)) continue;
+            let [c, seam] = bandAt(y + 2 + (Math.floor(x / 5) % 7 === 0 ? 1 : 0));
+            if (seam) c = add(c, 22);
+            if (!inS(x - 2, y)) c = add(c, 18);
+            if (!inS(x + 2, y)) c = add(c, -18);
+            if (!inS(x, y - 2)) c = hex('#6A5470');
+            if (!inS(x, y - 1)) c = hex('#8A7090');
+            if (!inS(x, y + 1) || !inS(x, y + 2)) c = hex('#14101E');
+            px.set(x + ',' + y, c);
+        }
+        const carve = hex('#9A84A0'), P = (x, y) => px.set(x + ',' + y, carve);
+        const mx = Math.floor(Wp / 2), my = 6;
+        if (vertical) { for (let y = 3; y <= 8; y++) P(mx, y); P(mx - 1, 4); P(mx + 1, 4); P(mx - 1, 7); P(mx + 1, 7); }
+        else { for (let x = 5; x < Wp - 5; x++) P(x, my); P(6, my - 1); P(6, my + 1); P(Wp - 7, my - 1); P(Wp - 7, my + 1); }
+        const canvas = putPixels(makeCanvas(Wp, Hp), px);
+        return (platCache[key] = { canvas, shadow: shadowOf(canvas) });
+    }
+
+    return { drawBackground, drawTerrain, clearTerrain, platformSprite, corpseCell, shapeCellSprite, cellSprite, stoneAge,
              spikeSprite, spikeKind, spikeAt, batFrame, SHADOW, MG, NB8 };
 })();
 
@@ -3197,6 +3232,7 @@ function draw() {
             if (corpseGrid[y] && corpseGrid[y][x]) sh(ART.corpseCell(x, y), x * TILE - ART.MG, y * TILE - ART.MG);
         }
         for (const saw of buzzsaws) sh(ART.batFrame(saw), Math.round(saw.x) - 9, Math.round(saw.y) - 5);
+        for (const p of movingPlatforms) sh(ART.platformSprite(p.w, p.vertical), Math.floor(p.x / TILE) * TILE, Math.floor(p.y / TILE) * TILE);
         if (!player.dead) {
             const cells = getCells(player.shape, player.rotation);
             for (let i = 0; i < cells.length; i++) sh(ART.shapeCellSprite(cells, i, player.material, ''), Math.round(player.x + cells[i][0] * TILE) - ART.MG, Math.round(player.y + cells[i][1] * TILE) - ART.MG);
@@ -3282,47 +3318,10 @@ function draw() {
         const px1 = Math.floor(p.x / TILE) * TILE;
         const py = Math.floor(p.y / TILE) * TILE;
         if (px1 + p.w * TILE < cam.x - 20 || px1 > cam.x + W + 20) continue;
-        for (let dx = 0; dx < p.w; dx++) {
-            const bx = px1 + dx * TILE;
-            ctx.fillStyle = C.platform;
-            ctx.fillRect(bx, py, TILE, TILE);
-            ctx.fillStyle = C.platformHL;
-            ctx.fillRect(bx, py, TILE, 1);
-            ctx.fillRect(bx, py, 1, TILE);
-            ctx.fillStyle = C.platformSH;
-            ctx.fillRect(bx, py + TILE - 1, TILE, 1);
-            ctx.fillRect(bx + TILE - 1, py, 1, TILE);
-        }
-        // Direction indicator — small arrow
-        const centerX = px1 + (p.w * TILE) / 2;
-        ctx.fillStyle = C.platformHL;
-        ctx.globalAlpha = 0.5;
-        if (p.vertical) {
-            ctx.fillRect(centerX - 1, py + 3, 2, TILE - 6);
-            ctx.fillRect(centerX - 2, py + 4, 4, 1);
-            ctx.fillRect(centerX - 2, py + TILE - 5, 4, 1);
-        } else {
-            ctx.fillRect(px1 + 3, py + TILE/2, p.w * TILE - 6, 1);
-            ctx.fillRect(px1 + 4, py + TILE/2 - 1, 1, 3);
-            ctx.fillRect(px1 + p.w * TILE - 5, py + TILE/2 - 1, 1, 3);
-        }
-        ctx.globalAlpha = 1;
+        ctx.drawImage(ART.platformSprite(p.w, p.vertical).canvas, px1, py);
     }
 
-    // Ghost preview — where your piece would snap on death
-    if (!player.dead && started) {
-        const cells = getCells(player.shape, player.rotation);
-        ctx.globalAlpha = 0.15;
-        for (const [cx, cy] of cells) {
-            const worldPx = player.x + cx * TILE;
-            const worldPy = player.y + cy * TILE;
-            const gridX = Math.floor(worldPx / TILE);
-            const gridY = Math.round(worldPy / TILE);
-            ctx.fillStyle = matColor(player.material);
-            ctx.fillRect(gridX * TILE, gridY * TILE, TILE, TILE);
-        }
-        ctx.globalAlpha = 1;
-    }
+    // (No landing preview: Ivy, Dec 1 2026: "We don't need a preview, I don't think.")
 
     // Player trail (only behind the player)
     if (!player.dead) {
@@ -3387,32 +3386,32 @@ function draw() {
             if (i === 0) {
                 const ey = drawY + 2 * sy;
                 const sh = player.facing * 1;
-                // Dark eye sockets 3x2
+                // Dark eye sockets 4x4 (bigger faces, Dec 1 2026)
                 ctx.fillStyle = matDark(mat);
-                ctx.fillRect(drawX + 1 + sh, ey, 3, 3);
-                ctx.fillRect(drawX + 7 + sh, ey, 3, 3);
+                ctx.fillRect(drawX + 1 + sh, ey, 4, 4);
+                ctx.fillRect(drawX + 7 + sh, ey, 4, 4);
                 // Catchlight sparkle (top corner, shifts with facing)
                 const cx = player.facing >= 0 ? 2 : 0;
                 ctx.fillStyle = '#FFFFF0';
-                ctx.fillRect(drawX + 1 + sh + cx, ey, 1, 1);
-                ctx.fillRect(drawX + 7 + sh + cx, ey, 1, 1);
+                ctx.fillRect(drawX + 1 + sh + cx, ey, 2, 2);
+                ctx.fillRect(drawX + 7 + sh + cx, ey, 2, 2);
                 // Lower gleam (subtle life)
                 ctx.fillStyle = 'rgba(255,255,240,0.35)';
-                ctx.fillRect(drawX + 2 + sh, ey + 2, 1, 1);
-                ctx.fillRect(drawX + 8 + sh, ey + 2, 1, 1);
+                ctx.fillRect(drawX + 2 + sh, ey + 3, 1, 1);
+                ctx.fillRect(drawX + 8 + sh, ey + 3, 1, 1);
                 // Mouth — smile on ground, O when airborne
                 ctx.fillStyle = matDark(mat);
                 if (player.onGround) {
-                    // Kawaii smile :3
-                    ctx.fillRect(drawX + 4, ey + 5, 1, 1);
-                    ctx.fillRect(drawX + 7, ey + 5, 1, 1);
-                    ctx.fillRect(drawX + 5, ey + 6, 2, 1);
+                    // wide smile
+                    ctx.fillRect(drawX + 3, ey + 6, 1, 1);
+                    ctx.fillRect(drawX + 8, ey + 6, 1, 1);
+                    ctx.fillRect(drawX + 4, ey + 7, 4, 1);
                 } else {
-                    // Surprised O (rounded)
-                    ctx.fillRect(drawX + 6, ey + 4, 1, 1);
-                    ctx.fillRect(drawX + 5, ey + 5, 1, 1);
-                    ctx.fillRect(drawX + 7, ey + 5, 1, 1);
-                    ctx.fillRect(drawX + 6, ey + 6, 1, 1);
+                    // Surprised O, 4x4 ring
+                    ctx.fillRect(drawX + 5, ey + 5, 2, 1);
+                    ctx.fillRect(drawX + 4, ey + 6, 1, 2);
+                    ctx.fillRect(drawX + 7, ey + 6, 1, 2);
+                    ctx.fillRect(drawX + 5, ey + 8, 2, 1);
                 }
             }
 
@@ -3747,37 +3746,7 @@ function draw() {
         ctx.fillStyle = C.player;
         ctx.font = '14px monospace';
         ctx.fillText(`LEVEL ${currentLevel}`, W/2, H/2 - 16);
-        ctx.fillStyle = 'rgba(232,168,56,0.5)';
-        ctx.font = '7px monospace';
-        const LEVEL_NAMES = [
-            '',
-            'the shallows',      // L1: chasms only
-            'the thorns',        // L2: floor spikes
-            'the roots',         // L3: deeper organic layer
-            'stalactite',        // L4: ceiling spikes
-            'the geode',         // L5: mid-air crystal bursts begin
-            'blood stone',       // L6: spike material
-            'the sediment',      // L7: namesake, mid-depth
-            'the scaffolding',   // L8: static platforms
-            'the quarry',        // L9: open danger
-            'the roost',         // L10: bats (were buzzsaws)
-            'the colony',        // L11: more bats
-            'the conveyor',      // L12: moving platforms (H)
-            'the churn',         // L13: everything mixing
-            'the maw',           // L14: spiked chasms
-            'the crucible',      // L15: intense
-            'the needles',       // L16: spike walls
-            'the pressure',      // L17: deep, crushing
-            'vertigo',           // L18: vertical platforms
-            'the gauntlet',      // L19: all mechanics
-            'the furnace',       // L20: deep heat
-            'the fault line',    // L21: unstable
-            'the mantle',        // L22: geological layer
-            'the abyss',         // L23: near bottom
-            'the core'           // L24: final level
-        ];
-        const hellName = LEVEL_NAMES[currentLevel] || `circle ${currentLevel}`;
-        ctx.fillText(hellName, W/2, H/2);
+        // No level names under the number (Ivy, Dec 1 2026: "I don't think we should name level")
         ctx.textAlign = 'left';
         ctx.globalAlpha = 1;
     }
