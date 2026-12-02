@@ -2048,7 +2048,7 @@ document.addEventListener('keydown', (e) => {
     if (e.code === 'Period' && paused) adjustMusicVolume(1);
     if (e.code === 'BracketLeft' && paused) pauseLevelLeft();
     if (e.code === 'BracketRight' && paused) pauseLevelRight();
-    if (e.code === 'KeyB') { toggleBot(); }
+    if (e.code === 'KeyB' && _params.has('dev')) { toggleBot(); }   // the trained bot is a dev tool, not for players
 });
 
 // Pause
@@ -3094,6 +3094,11 @@ const ART = (() => {
         if (mat === 'spring') { for (const [a, b] of [[3,3],[5,5],[3,7]]) for (let i = 0; i < 4; i++) P(a + i, b); }
         if (mat === 'booster') { for (let yy = -2; yy <= 2; yy++) for (let xx = 4; xx < 8 - Math.abs(yy); xx++) P(xx, 6 + yy); }
         if (mat === 'sticky') { P(3,8); P(4,8); P(3,9); P(4,9); P(7,9); P(3,2); P(4,2); P(5,2); }
+        if (mat === 'spike' && !face) {   // a small red crystal, same lighting as the spikes: lit left, dark right, pale tip
+            const lit = hex('#FF8A8A'), dkc = hex('#5A0C18'), tip = hex('#FFE0D8');
+            [[1,2],[1,3],[3,4],[3,5],[5,6],[5,7],[5,8]].forEach(([w, y]) => { const h = Math.floor(w / 2);
+                for (let i = -h; i <= h; i++) px.set((6 + i + MG) + ',' + (y + MG), w === 1 ? (y === 2 ? tip : lit) : (i < 0 ? lit : i > 0 ? dkc : mix(lit, dkc, 0.4))); });
+        }
         if (face === 'dead') {
             const fd = mix(dk, base, age * 0.25); const D = (x, y) => px.set((x + MG) + ',' + (y + MG), fd);
             // bigger face (Ivy, Dec 1 2026: "We can try bigger faces"): 4x4 X eyes, 6-wide mouth, 2x2 tongue
@@ -3493,15 +3498,7 @@ function draw() {
 
             // Material decoration on other cells
             if (i > 0) {
-                if (mat === 'spike') {
-                    // Warning spikes on the live piece — small triangles pointing right (forward)
-                    ctx.fillStyle = C.corpseSpikeHL;
-                    ctx.beginPath();
-                    ctx.moveTo(drawX + drawW, drawY + 1);
-                    ctx.lineTo(drawX + 2, drawY + drawH/2);
-                    ctx.lineTo(drawX + drawW, drawY + drawH - 1);
-                    ctx.fill();
-                }
+                // (spike material's mark is a small crystal, drawn in the body sprite)
             }
         }
 
