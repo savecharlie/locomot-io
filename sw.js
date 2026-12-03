@@ -4,7 +4,6 @@ const CACHE_NAME = 'locomotio-v420';
 const urlsToCache = [
   '/',
   '/index.html',
-  '/trains.html'
 ];
 
 // Install: cache the game, skip waiting to activate immediately
