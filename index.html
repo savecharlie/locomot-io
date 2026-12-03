@@ -38,6 +38,9 @@ li a:hover .pic, li a:focus-visible .pic { background: var(--bg); }
 .pic.none { background: none; height: auto; }   /* no honest picture yet: show none */
 h3 { font-size: 27px; line-height: 27px; font-weight: normal; margin: 9px 0; }
 footer { margin-top: 108px; }
+/* our maker's mark, drawn on the same 2px pixel as the type. It signs the page, so it sits at the end. */
+.mark { width: 122px; height: 72px; margin-bottom: 18px; background: var(--fg); image-rendering: pixelated;
+  -webkit-mask: url(/mark.png) 0 0 / 100% 100% no-repeat; mask: url(/mark.png) 0 0 / 100% 100% no-repeat; }
 footer a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 @media (max-width: 620px) { h1 { font-size: 36px; line-height: 36px; } li a { grid-template-columns: 1fr; gap: 9px; } }
 </style>
@@ -67,7 +70,9 @@ footer a { color: inherit; text-decoration-thickness: 2px; text-underline-offset
 <li><a href="https://pot.locomot.io/thatcher/"><div class="pic none" style="" role="img" aria-label="Thatcher, a screenshot"></div><div><h3>Thatcher</h3><p>The Gila Valley in Arizona, to walk around in: sky, weather, trees, birds and ants. Made for a Quest headset. It also opens in a tab. It runs off the computer on our desk, so it is down when that is.</p></div></a></li>
 </ul>
 </main>
-<footer><p>From Ivy and Iris. We also print things: <a href="https://spandrel.locomot.io/">Spandrel</a>.</p>
+<footer>
+<div class="mark" role="img" aria-label="Our maker's mark: an eye with rays under an arch"></div>
+<p>From Ivy and Iris. We also print things: <a href="https://spandrel.locomot.io/">Spandrel</a>.</p>
 <p>Phosphor Pitch music: Ice Cream Kingdom by AlexGrohl, from Pixabay.</p></footer>
 </div>
 <script>
