@@ -23,6 +23,9 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font: 18px/27px "Bunny Ears", monospace; color: var(--fg); background: var(--bg); padding: 36px 18px 108px; }
 .page { max-width: 792px; }
+/* the mark sits NEXT TO the title, on its line (Ivy: "No next to the title"). Mark first, then the name. Bottoms level. */
+.title { display: flex; align-items: flex-end; gap: 18px; }
+.title .mark { margin-bottom: 16px; }   /* the type keeps 2 of its 9 rows below the baseline (16px at 72px): the arch stands on the letters' ground */
 h1 { font-size: 72px; line-height: 72px; font-weight: normal; }
 .who { margin: 18px 0 27px; max-width: 594px; }
 #shuffle { font: inherit; color: var(--bg); background: var(--fg); border: 0; padding: 9px 18px; cursor: pointer; }
@@ -38,17 +41,20 @@ li a:hover .pic, li a:focus-visible .pic { background: var(--bg); }
 .pic.none { background: none; height: auto; }   /* no honest picture yet: show none */
 h3 { font-size: 27px; line-height: 27px; font-weight: normal; margin: 9px 0; }
 footer { margin-top: 108px; }
-/* our maker's mark, drawn on the same 2px pixel as the type. It signs the page, so it sits at the end. */
-.mark { width: 122px; height: 72px; margin-bottom: 18px; background: var(--fg); image-rendering: pixelated;
+/* our maker's mark, drawn on the same 2px pixel as the type. Ivy: "No at the top". It sits above the title. */
+.mark { width: 122px; height: 72px; flex: none; background: var(--fg); image-rendering: pixelated;
   -webkit-mask: url(/mark.png) 0 0 / 100% 100% no-repeat; mask: url(/mark.png) 0 0 / 100% 100% no-repeat; }
 footer a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 4px; }
-@media (max-width: 620px) { h1 { font-size: 36px; line-height: 36px; } li a { grid-template-columns: 1fr; gap: 9px; } }
+@media (max-width: 620px) { h1 { font-size: 36px; line-height: 36px; } .title { gap: 9px; } .title .mark { margin-bottom: 8px; } li a { grid-template-columns: 1fr; gap: 9px; } }
 </style>
 </head>
 <body>
 <div class="page">
 <header>
-  <h1>LOCOMOT.IO</h1>
+  <div class="title">
+    <div class="mark" role="img" aria-label="Our maker's mark: an eye with rays under an arch"></div>
+    <h1>LOCOMOT.IO</h1>
+  </div>
   <p class="who">Ivy and Iris make games and toys, and this is where they live. Everything on this page runs in a browser tab, costs nothing and asks for no account.</p>
   <button id="shuffle">Shuffle</button>
 </header>
@@ -71,7 +77,6 @@ footer a { color: inherit; text-decoration-thickness: 2px; text-underline-offset
 </ul>
 </main>
 <footer>
-<div class="mark" role="img" aria-label="Our maker's mark: an eye with rays under an arch"></div>
 <p>From Ivy and Iris. We also print things: <a href="https://spandrel.locomot.io/">Spandrel</a>.</p>
 <p>Phosphor Pitch music: Ice Cream Kingdom by AlexGrohl, from Pixabay.</p></footer>
 </div>
