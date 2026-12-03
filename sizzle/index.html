@@ -1,0 +1,1315 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>sizzle</title>
+<style>
+ html,body{margin:0;height:100%;background:#0b0b0d;overflow:hidden;
+   -webkit-user-select:none;user-select:none;touch-action:none;
+   -webkit-tap-highlight-color:transparent}
+ #wrap::before{content:'lighting the stove\2026';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#8a7e6a;font:14px ui-monospace,monospace;letter-spacing:.06em}
+ body.lit #wrap::before{display:none}
+ #wrap{position:fixed;inset:0;display:flex;align-items:center;
+   justify-content:center;overflow:hidden}
+ canvas{image-rendering:pixelated;image-rendering:crisp-edges;display:block}
+</style>
+<link rel=manifest href=manifest.webmanifest>
+<meta name=theme-color content="#1e2029">
+<meta name=apple-mobile-web-app-capable content=yes>
+<div id=wrap><canvas id=c></canvas></div>
+<script type="module">
+// THE RANGE IS NOT RE-DERIVED. IT IS THE PYTHON'S OWN PIXELS.
+//
+// Ivy: "stop guessing and figure out how to port the sprites i like not
+// something similar. the same"
+//
+// I spent an evening reimplementing steel_rgb as a fragment shader and chasing
+// "close enough" -- one blur pass where the Python does two, a normalisation
+// constant measured off a five-burner stove and baked in before the
+// progression existed, a texture coordinate with the sign flipped. Every fix
+// moved the picture nearer and none of them arrived, and the thing she likes
+// was never the algorithm. It is the pixels.
+//
+// So export_range.py bakes the real range at a ladder of burner brightnesses
+// and this composites them. Two measurements made that safe:
+//
+//   * the burners are very nearly INDEPENDENT. Cranking one from 1.0 to 2.6
+//     moves its own strip of steel by 2.16 of 255 and every other strip by
+//     0.67 -- they are coupled at all only because steel_rgb normalises by a
+//     global 97th percentile. At 0.26% that is invisible, so each burner can
+//     take its band from whichever baked level matches its own brightness.
+//
+//   * and the levels can be SNAPPED rather than blended. Across the breathing
+//     band, 0.95 to 1.05, only 0.61% of pixels visibly change and the mean
+//     difference is 0.20 of 255. Snapping keeps every pixel exactly on the
+//     ramp it was drawn on; blending two banded images would land between ramp
+//     steps and quietly destroy the one property the whole surface is built
+//     on.
+//
+// Which also means the range needs no shader, no WebGL and no GPU at all --
+// just drawImage. Fewer places to be wrong, and it cannot drift from the
+// desktop build, because it IS the desktop build.
+import { FlameField, GW, GH, MOUTH } from './js/sim/flame.js';
+import { Fug } from './js/art/fug.js';
+let PAN_STATES = new Map();                              // per pan: evap, burn, fire, extinguish -- the sizzle's and the air's one reading
+import { DISH, holdKind } from './js/dish.js';
+import { Plate } from './js/art/plate.js';
+import { Till } from './js/sim/till.js';
+import * as TILLMOD from './js/sim/till.js';
+import { Readout, drawLabel } from './js/art/till_readout.js';
+import { Toss, pick } from './js/sim/toss.js';
+import { Store } from './js/sim/store.js';
+import { Mastery } from './js/sim/mastery.js';
+import * as PROG from './js/sim/progress.js';
+import { GasLine } from './js/sim/gasline.js';
+import { FallRecovery } from './js/sim/dance.js';
+import { Music } from './js/music.js';
+import { Sizzle } from './js/sound.js';
+import * as STEAMMOD from './js/art/steam.js';
+import { clampScroll } from './js/sim/pointer.js';
+
+// NOTHING IS DRAWN ON TOP OF THE PICTURE. NORTH_STAR law 2, HOLD.md's
+// "load-bearing one". A failure goes to the console and to the page title --
+// both places a developer looks and a player never does -- because the
+// alternative is an error box sitting over the stove, which is the exact thing
+// the law forbids and the exact excuse every HUD is born from.
+const show = (e) => { console.error(e); document.title = 'sizzle — ' + (e && e.message || e); throw e; };
+
+import {Scene, thing, FLAME} from './js/sim/light.js';
+import {makeRenderer} from './js/renderer.js';
+import {Station, loadFloor} from './js/food.js';
+import {Diner} from './js/sim/diner.js';
+import {Pointer} from './js/sim/pointer.js';
+import {Stove} from './js/sim/stove.js';
+import {ports, deterministic} from './js/ports.js';
+
+// EVERY STATION OPEN, FOR THE KITCHEN THIS IS BUILT IN. Ivy: "get everything
+// unlocked, all stations on my phone."
+//
+// DEBUG BUILDS ONLY -- MainActivity appends ?dev=1 when BuildConfig.DEBUG, so a
+// release APK cannot carry this however the page is loaded. It writes the same
+// save a player would have earned rather than bypassing the progression, so
+// what she is testing is the real unlocked game and not a special mode: every
+// station open, and enough stock money that nothing refuses for being broke.
+if (new URLSearchParams(location.search).has('dev')) {
+  try {
+    localStorage.setItem('sizzle_unlocked', JSON.stringify({ n: 6 }));
+    localStorage.setItem('sizzle_unlocked_brunch', JSON.stringify({ n: 3 }));   // brunch's three drawn dishes too
+    const t = JSON.parse(localStorage.getItem('sizzle_till') || '{}');
+    if (!(t.cents > 20000)) {
+      t.cents = 50000;
+      localStorage.setItem('sizzle_till', JSON.stringify(t));
+    }
+  } catch (e) { /* private mode, or no storage -- play it as it comes */ }
+}
+
+// THE TILL, SET BY HAND. `?cents=N` writes the save's cents once, before the
+// first Till() reads it. Ivy: "give me 200 in game dollars" -- reaches the
+// phone as an adb intent extra (MainActivity), never from the page itself.
+if (new URLSearchParams(location.search).has('cents')) {
+  try {
+    const t = JSON.parse(localStorage.getItem('sizzle_till') || '{}');
+    t.cents = Math.max(0, Math.trunc(Number(new URLSearchParams(location.search).get('cents')) || 0));
+    localStorage.setItem('sizzle_till', JSON.stringify(t));
+  } catch (e) { /* no storage: play it as it comes */ }
+}
+
+// DETERMINISTIC MODE, armed before anything below runs. `?det=SEED` freezes the
+// clock, seeds the dice and shadows the save with an in-memory shim -- it can
+// never read or write the real one. It has to happen HERE, above the first
+// `new Till()`, because that constructor reads localStorage on the way in and
+// the number of burners falls out of it.
+const QS = new URLSearchParams(location.search);
+const DET = QS.get('det');
+// HALT AT A NAMED FRAME. Polling for "has it reached 120 yet?" caught 121 one
+// run in three -- so the capture, not the game, was the nondeterminism. A frame
+// number can only name a moment if the loop can be told to STOP on it.
+const STOP = QS.has('frames') ? Number(QS.get('frames')) : null;
+// A GOLDEN OF AN EMPTY STOVE VERIFIES ALMOST NOTHING. Weighed with a known
+// weight: the egg's radius was changed from 0.46 to 0.47 and the frame came
+// back byte-identical, because at frame 120 nothing had been cracked into any
+// pan. The gate would have looked like coverage while guarding only the range
+// -- the same blindness as parity.py, which is what it was built to replace.
+// `?cook=1` puts food in every unlocked pan at frame 0, so the picture under
+// test is a stove with something on it.
+const COOK = QS.has('cook');
+// `?grease=G` sets every pan's grease at frame 0 -- a KNOWN WEIGHT for the
+// per-pixel material channel. Dev/test only, like ?cook and ?det: a way to ask
+// the picture "what does a pan at grease 1.0 look like" without cooking bacon
+// for three minutes first.
+const GREASE = QS.has('grease') ? Number(QS.get('grease')) : null;
+// `?season=S` likewise -- but season is rewritten from the mastery ledger every
+// step, so the weight has to stand in for the ledger, not the field.
+const SEASON = QS.has('season') ? Number(QS.get('season')) : null;
+if (DET !== null) deterministic(Number(DET) || 1);
+const RANGE = await (await fetch('./assets/light/light.json')).json();
+// THE RECORD. ?music=<k> fixes the side (dev/headless); otherwise the first
+// touch drops the needle on a random one.
+const MUSIC = new Music('./');
+await MUSIC.load(QS.has('music') ? Number(QS.get('music')) : null);
+if (QS.has('music')) MUSIC.start();
+// THE SIZZLE starts with the record, on the same first touch
+const SIZZLE = new Sizzle();
+window.addEventListener('pointerdown', () => { MUSIC.start(); SIZZLE.start(); }, { once: true });
+if (QS.has('sound')) SIZZLE.start();
+// the generated rashers (sketch/bake_rashers.py) -- bacon is scanned off these
+await (await import('./js/art/bacon.js')).loadRashers('./assets/rashers.png', './assets/rashers.json');
+await (await import('./js/art/hash.js')).loadHash('./assets/hash/piles.png', './assets/hash/hash.json');
+// the potatoes (potato.py's tubers) and the grater (Ivy's download) for the hash station
+{
+  const { loadBank } = await import('./js/sim/grate.js');
+  try { await loadBank('./assets/potato/bank.png', './assets/potato/bank.json'); } catch (e) { console.warn('potato bank missing', e); }
+  { const { CHEESE } = await import('./js/sim/grate.js'); try { await loadBank('./assets/cheese/bank.png', './assets/cheese/bank.json', CHEESE); } catch (e) { console.warn('cheese bank missing', e); } }
+  try {
+    const bmp = await createImageBitmap(await (await fetch('./assets/props/grater.png')).blob());
+    const cv = new OffscreenCanvas(bmp.width, bmp.height), g2 = cv.getContext('2d', { willReadFrequently: true }); g2.drawImage(bmp, 0, 0);
+    Station.GRATER = { w: bmp.width, h: bmp.height, data: g2.getImageData(0, 0, bmp.width, bmp.height).data };
+  } catch (e) { console.warn('grater sprite missing', e); }
+}
+const MAN = await (await fetch('./manifest.json')).json();
+const W = RANGE.w, H = RANGE.h, LEVELS = RANGE.levels;
+
+const load = (src) => new Promise((ok, no) => {
+  const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src;
+});
+
+// ---- who you are -------------------------------------------------------
+
+// A BOOTSTRAP READ, and only that. How many burners there are decides which
+// light maps to fetch, and that has to happen before the Diner can be built --
+// but the Diner owns the LIVE till and ledger. Both read the same localStorage,
+// so they cannot disagree; this pair is thrown away after sizing.
+const bootTill = new Till();
+const skill = new Mastery();
+const N = Math.max(1, Math.min(6, PROG.visible(skill, bootTill)));
+
+const earned = PROG.unlocked(skill, bootTill);
+
+
+const LAY = RANGE.layouts[String(N)];
+// THE REGISTER'S WINDOW: where the money shows (stove_model/props.py roles.display)
+const DISPLAY = RANGE.props && RANGE.props.register && RANGE.props.register.roles.display ? RANGE.props.register.roles.display : null;
+const JAR_LABEL = RANGE.props && RANGE.props.jar && RANGE.props.jar.roles.label ? RANGE.props.jar.roles.label : null;   // the word TIPS goes on it
+const PANMAN = await (await fetch('./assets/pan/pan.json')).json();
+
+// ONE STOVE PER MEAL, SIDE BY SIDE (MENUS.md). Ivy: "we should be able to
+// swipe screens to an identical stove with no pans yet to get between meals."
+// The world is STOVES ranges wide; stove k's burners sit at x + k*W. The
+// second stove has no pans yet: its burners are locked until brunch's ladder.
+const STOVES = 2;
+// each stove asks its own meal's ladder (progress.MENUS) which burners are earned
+const BURN = Array.from({ length: STOVES }, (_, k) => LAY.burners.map((b, i) => ({
+  ...b, x: b.x + k * W, stove: k, locked: i >= PROG.unlocked(skill, bootTill, k),
+  // THE PAN SITS ABOVE THE FLAME, AND THE PICTURE SAYS SO. The pan sprite was
+  // drawn at plate level and only lifted in Z for the light (PAN_LIFT), so it
+  // covered every tongue and the crowns' colours could not be seen on the
+  // phone at all -- Ivy: "cant tell the difference between the burn levels".
+  // stove_model/pans.py found the same split and closed it: lift scales with
+  // the pan (19.76 px was for a 28 px pan) and climbs the screen by
+  // lift * 0.81462 (surface.py's projection). Food and the finger's target go
+  // with it.
+  lift: Math.round(PANMAN.lift * (b.r / 28) * 0.81462),
+  dancer: new FallRecovery((((i + 6 * k) * 137) % 628) / 100),
+}))).flat();
+
+// the ladder of baked ranges for exactly this many burners
+// EVERYTHING GETS A COLOUR AND A DISTANCE. Ivy: "everything should get a color
+// and distance from each other in a matrix to determine if they affect each
+// other." The pans were lit by nothing before this -- a pan sat directly over a
+// flame and stayed the same cool grey -- because nobody had hand-written that
+// particular pair. The matrix means there are no pairs left to forget.
+const LIGHT = new Scene();
+BURN.forEach((b, i) => {
+  LIGHT.add(thing('burner' + i, b.x, b.y + b.r * 0.20,
+                  {color: FLAME, radius: b.r, emit: 1}));
+  LIGHT.add(thing('pan' + i, b.x, b.y, {radius: b.r, gloss: 0.55}));
+});
+LIGHT.build();
+const TINT = BURN.map(() => document.createElement('canvas'));
+
+const RG = await makeRenderer('./assets/light/', RANGE, String(N),
+                              './assets/pan/', PANMAN);
+
+// FOOD. One station per earned burner; an unearned one has no pan to cook in.
+const GEOM = {};
+for (const [k, d] of Object.entries(PANMAN.pans))
+  if (d.floor) GEOM[k] = await loadFloor('./assets/pan/', d);
+// THE GAME IS diner.py's, NOT MINE. Everything that decides anything -- what
+// cooks, how fast, what a flip costs, what a plate is worth, when a burner
+// opens -- lives in the ported Diner. The page owns pixels and fingers.
+//
+// Ivy: "no dont take two things. start with the WHOLE game." Every bug she
+// named -- "the flip is wrong", "nothing burns", "the pan doesn't move" -- was
+// a place my hand-assembled loop and hers disagreed.
+// THE VESSEL FOLLOWS THE DISH, NOT THE STATION (the 24-hour menu: a station is
+// not a dish). A wet dish carries vessel 'pot' and its station wears the pot
+// sprite (pot16_14 etc, export_pans.py --mesh pot). Until a wet dish exists,
+// ?pot=<i> puts the pot on station i to look at it.
+// A brunch burner whose ladder names it 'hollandaise' wears the pot outright.
+const wetAt = (i) => { let slot = 0; for (let j = 0; j < i; j++) if (BURN[j].stove === BURN[i].stove) slot++;
+                       return PROG.nameAt(slot, skill, bootTill, BURN[i].stove) === 'hollandaise'; };
+const VESSEL = BURN.map((b, i) => ((QS.has('pot') && Number(QS.get('pot')) === i) || (QS.has('hollandaise') && i === 0) || wetAt(i)) ? 'pot' : '');
+const STSPEC = BURN.map((b, i) => {
+  const g = PANMAN.pans[VESSEL[i] + b.r + '_' + b.hang] || {};
+  return {name: b.name, hang: b.hang, x: b.x, y: b.y, r: b.r, W, stove: b.stove,
+          // the ART's reach, baked off the mask -- NOT the sprite's width,
+          // which is mostly transparent padding and pinned every pan against
+          // its own clamp
+          ax0: g.ax0, ax1: g.ax1, pad: 4};
+});
+const DINER = new Diner(STSPEC, true);
+window.__DINER = DINER;                                     // dev: the headless renders read pan state off it
+const STATIONS = DINER.pans.map((p, i) => {
+  const key = VESSEL[i] + BURN[i].r + '_' + BURN[i].hang;
+  return GEOM[key] ? new Station(BURN[i], PANMAN.pans[key], GEOM[key], p) : null;
+});
+// The Diner needs the DRAWING stations to plate -- the food only exists as
+// pixels in their scratch buffers. Deliberately not `DINER.stations`, which is
+// STSPEC and a different thing entirely.
+DINER.art = STATIONS;
+// The empty socket ships as its own layer because which burner is unearned
+// depends on your save, and a baked range does not know your save.
+
+// ---- the pans ----------------------------------------------------------
+const PANART = {};
+for (const st of MAN.stations)
+  PANART[st.name] = { img: await load('./assets/' + st.base),
+                      ax: st.x, ay: st.y };
+const artFor = (name, r) => PANART[name] ||
+  PANART[MAN.stations.reduce((a, b) =>
+    Math.abs(b.r - r) < Math.abs(a.r - r) ? b : a).name];
+for (const b of BURN) b.art = artFor(b.name, b.r);
+
+// ---- the camera --------------------------------------------------------
+const READOUT = new Readout();
+// the wrist, watched for the shape of a pan toss -- see js/sim/toss.js
+const TOSS = new Toss();
+let tossAt = 0, tossPower = 0;
+const c = document.getElementById('c');
+const g = c.getContext('2d', { alpha: false });
+let VIEW = 340, SCALE = 1, scrollY = 0;
+let scrollX = 0, snapX = 0, swiping = false, dragSX = 0, downCX = 0;   // the stove you are on: scrollX snaps to k*W
+// How far the view may scroll. Not `H - VIEW`: that stops the viewfinder short
+// of the last burner -- see fit().
+function scrollLimit() {
+  // A STOVE THAT FITS THE SCREEN DOES NOT SCROLL. The half-a-view overrun below
+  // was for the portrait column, so its deepest burner could be centred under
+  // a thumb; on the landscape range it is a black bar you can scroll into.
+  // Ivy, on the phone: "bar can be scrolled away."
+  if (H <= VIEW) return 0;
+  const deepest = BURN.length ? Math.max(...BURN.map((b) => b.y)) : 0;
+  return Math.max(H - VIEW, deepest + 24 - VIEW / 2);
+}
+function fit() {
+  // a developer's number, where developers look (logcat carries console.log)
+  console.log(`fit: inner ${window.innerWidth}x${window.innerHeight} world ${W}x${H}`);
+  SCALE = Math.max(1, Math.floor(window.innerWidth / W));
+  // THE VIEW NEVER EXCEEDS THE WORLD. The floor of 120 rows was for the
+  // 640-row portrait stove; on the 101-row landscape range it made a 120-row
+  // canvas -- 19 undrawn rows of black at the bottom and 34 css px of the
+  // range's top edge pushed off the glass. Measured on the phone by logging
+  // fit() rather than by theorising about insets: "VIEW 120 ... rect -34..446".
+  VIEW = Math.min(H, Math.max(120, Math.floor(window.innerHeight / SCALE)));
+  c.width = W; c.height = VIEW;
+  c.style.width = (W * SCALE) + 'px';
+  c.style.height = (VIEW * SCALE) + 'px';
+  g.imageSmoothingEnabled = false;
+  { const r = c.getBoundingClientRect(), vv = window.visualViewport;
+    console.log(`fit: SCALE ${SCALE} VIEW ${VIEW} canvas css ${c.style.width}x${c.style.height} rect ${r.top.toFixed(0)}..${r.bottom.toFixed(0)} dpr ${devicePixelRatio} vv ${vv ? vv.width + 'x' + vv.height + ' s' + vv.scale : '-'} docH ${document.documentElement.clientHeight}`); }
+  // THE LAST BURNER HAS TO BE ABLE TO REACH THE MIDDLE. Measured: the
+  // viewfinder centre topped out at 411.5 while the second burner sits at 427,
+  // so it could never be centred and therefore never selected, whatever the
+  // finger did. Scrolling is allowed past the world's bottom edge by half a
+  // view so the deepest burner can come under the sight.
+  scrollY = clampScroll(scrollY, scrollLimit());
+  wallBars();
+}
+
+// NO BLACK BARS. Ivy: "and theres black bars on the left and right side."
+//
+// SCALE is floored to an integer on purpose -- a pixel-art game scaled 2.14x
+// draws some pixels two screen-pixels wide and some three, and the unevenness
+// crawls as things move. So the canvas is narrower than the screen and the page
+// shows through: at 411 CSS px and SCALE 2 that is 384 of canvas and 13.5 px of
+// page down each side, painted #0b0b0d, which reads as two black bars.
+//
+// The bars do not need the canvas to be wider. The frame's outermost columns
+// are the BACK WALL, and it is flat there -- measured at 456 of 457 rows one
+// single colour, unchanged by scrolling and unchanged by the burners going to
+// full. So painting the page that colour is not an approximation of a wider
+// canvas, it is pixel-identical to one.
+//
+// SAMPLED, never typed. The wall's lit value is an output of the light bake, so
+// a hardcoded rgb() would be a number with no source that silently goes wrong
+// the next time the bake changes. This reads it off the frame we just drew.
+function wallBars() {
+  try {
+    // THE WALL, NOT THE RANGE'S EDGE. This sampled column 0 at mid-height,
+    // which on the portrait stove was back wall and on the cropped landscape
+    // range is the steel's dark edge -- so the letterbox went near-black.
+    // Ivy, on the phone, twice: "Black bar." The top row is wall on both.
+    const d = g.getImageData((W >> 1), 1, 1, 1).data;
+    if (d[3] === 0) return;
+    document.body.style.background =
+      document.documentElement.style.background = `rgb(${d[0]},${d[1]},${d[2]})`;
+  } catch (e) { /* first call, nothing drawn yet -- the next frame gets it */ }
+}
+function lookAtEarned() {
+  const live = BURN.filter(b => !b.locked);
+  if (!live.length) return;
+  const lo = Math.min(...live.map(b => b.y)) - 70;
+  const hi = Math.max(...live.map(b => b.y)) + 70;
+  scrollY = clampScroll((lo + hi) / 2 - VIEW / 2, scrollLimit());
+}
+addEventListener('resize', fit);
+addEventListener('orientationchange', () => setTimeout(fit, 200));
+fit(); lookAtEarned();
+
+// NO BANDS ANY MORE. The old compositor cut the range into horizontal strips,
+// one per burner, and blitted each from whichever of nine baked pictures was
+// nearest that burner's level. It was a reasonable answer to "the range cannot
+// be re-shaded per frame" -- but the range CAN be re-shaded per frame, exactly,
+// because shading is linear in a light's power. Bands, levels, snapping and the
+// independence measurement that justified them are all gone.
+
+const FIXED_AMPS = (() => {
+  const q = new URLSearchParams(location.search).get('amp');
+  return q ? q.split(',').map(Number) : null;
+})();
+
+// ---- pointing, wiggling, tapping --------------------------------------
+//
+// Ivy: "what if it's just tap and wiggle on everything? ... you touch the thing
+// you want." One finger does all of it: land it on a pan and that pan is in
+// your hand, drag to wiggle it, flick it away from you to flip, tap to start or
+// to plate. Land it on bare range and you are scrolling the stove instead.
+//
+// DECIDE AT TOUCH-DOWN, THEN COMMIT. The kind of gesture is settled once, on
+// the press, and never revisited -- otherwise a wiggle turns into a scroll
+// halfway through the one gesture the whole game is built on. That bug shipped
+// once and the symptom was "i can't click anything".
+let dragY = null, dragS = 0, onPan = false, downAt = 0;
+// the pan a press LANDED on, waiting to see whether it becomes a hold
+let pressPan = null;
+// How long a press must last to be a hold and not a tap. 200ms: a
+// deliberate tap is 50-100ms, and the shell has to appear soon enough
+// that holding still feels like it did something.
+const HOLD_MIN = 200;
+// Which pan is being held over the bin right now, and how hard the hold tips
+// it. 9 is the pan spring's own clamp, so a hold pins it at full deflection --
+// which is exactly the condition Pan.step already measures for the bin
+// (`pd[1] > 4.6 && drive[1] > 4.2`).
+let binning = null;
+let extinguishing = null;
+const FLAMES = []; window.__FLAMES = FLAMES;   // dev: inspect the fields                                     // FlameField per burner, made on first ignition
+const FIRE_BYTES = new Uint8Array(GW * GH * 4 * DINER.pans.length);
+// DOT'S SMOKE is sculpted, not a field -- art/fug.js (the port of fug.py). Her
+// mouth is below the view, left of centre of the stove you are on.
+const FUG = new Fug(() => ports.random()); window.__FUG = FUG;   // dev
+let downXY = null;
+const SLOP = 4;
+// Did this press ever move? A swipe must not plate, and that is the ONLY thing
+// plating is allowed to care about -- see the release handler.
+let moved = false;
+// {i, ago} when a release asked for a plate. Consumed by the frame loop.
+let plateNow = null;
+let carrying = false;      // the plate is in the hand (Plate.CARRY)
+// YOU CAN ALWAYS PLATE. Ivy: "you should always be allowed to plate even if
+// youre wrong to do so."
+//
+// I had just added a `heldLong` flag that swallowed the tap at the end of a
+// hold, on the reasoning that one press should mean one thing. That reasoning
+// blocked the one input the game is made of, which is never the right trade.
+//
+// It also turned out not to be needed. A hold that reaches the bin has ALREADY
+// emptied the pan by the time the finger lifts, so the release finds nothing to
+// plate and the two cannot collide. A hold that stops short is you changing
+// your mind, and plating is exactly the right thing for it to do.
+const BIN_TILT = 9.0;
+const ptr = new Pointer();
+let pxy = [0, 0], pheld = false;
+// A CLICK IS DOWN AND UP INSIDE ONE FRAME. Sampling the button once per frame
+// misses the entire gesture -- pressed and released between two rAF callbacks
+// looks exactly like never touched, and the first version of this did nothing
+// at all when you clicked a pan. So every event is QUEUED and the frame drains
+// them in order; the pointer sees the same sequence the hand made.
+const evq = [];
+let holding = null;    // which station has an egg in the hand right now
+// Device pixels, not the 192x640 grid -- CONTROLS_DECIDED, Fable: quantising
+// input velocity to game pixels makes the threshold noisy on touch, so the
+// per-device SENSITIVITY is what gets calibrated and 13 stays 13 everywhere.
+const MOTION_GAIN = 1.1;
+
+const toBufXY = (cx, cy) => {
+  const r = c.getBoundingClientRect();
+  return [(cx - r.left) / SCALE + scrollX, (cy - r.top) / SCALE + scrollY];
+};
+// THE VIEWFINDER IS THE SELECTION. NORTH_STAR law 3d: "Scrolling the viewfinder
+// selects, and the viewfinder IS the selection -- no cursor, no highlight, the
+// camera is the pointer. Per-pan acts (tap, hold) obey it."
+//
+// This deletes hit-testing from the game, and with it the bug Ivy actually hit.
+// She asked "how do i flip?" and the honest answer was that my hit box was the
+// bowl's own floor: press a few pixels onto the rim and the gesture fell through
+// to SCROLL, so the stove slid under her finger and the pan never moved. There
+// was nothing wrong with the throw -- measured drag velocities were 226-446
+// against a threshold of 13. She was missing a target she could not see.
+//
+// A camera cannot miss. You are already looking at the pan you mean.
+//
+// It also settles where a thumb goes: Fable's call in CONTROLS_DECIDED, against
+// the other three readers -- "touch zones go in the FLANKS, not on the pans. A
+// thumb on the pan covers the food, and reading the food is the whole game."
+// WHICHEVER BURNER IS UNDER THE VIEWFINDER, LOCKED OR NOT.
+//
+// This skipped locked burners -- `if (b.locked) return;` -- so with the second
+// station locked, `best` could never leave its default of 0 and EVERY touch
+// anywhere landed on the first pan. Ivy: "it just puts food in the fist pan."
+//
+// Silently acting on a different pan than the one you are looking at is the
+// worst thing this function can do. Returning the real answer and letting the
+// callers refuse means a touch on a locked station does NOTHING, which is
+// honest. Every caller already guards on `.locked` -- the readout, the toss,
+// the plate, the hold -- so this hands them a truth they were already checking.
+const selected = () => {
+  let best = 0, bd = 1e9;
+  const mid = scrollY + VIEW / 2;
+  BURN.forEach((b, i) => {
+    const d = Math.abs(b.y - mid);
+    if (d < bd) { bd = d; best = i; }
+  });
+  return best;
+};
+
+/** The burner the finger is ACTUALLY on, or null.
+ *
+ * Ivy, twice, the second time angry: "When i interact with pan 2 it interacts
+ * wtih 1."
+ *
+ * The viewfinder rule -- law 3d, "a camera cannot miss" -- exists so a fat
+ * finger cannot fall between two pans and hit nothing. That is a good rule for
+ * a near-miss. It is the WRONG rule when two pans are both plainly on screen
+ * and she puts her finger on one of them: the game then acts on whichever is
+ * nearest the middle, which from where she is sitting is the game ignoring
+ * where she touched.
+ *
+ * So the finger wins when it is genuinely ON a pan, and the viewfinder catches
+ * everything else. Both halves are kept, in the order that matches what a
+ * person means. The test is the pan's own ellipse -- 0.58 in y for the viewing
+ * angle, like every other ellipse here -- grown a little, because the point of
+ * the original rule was to be forgiving. */
+const touched = () => {
+  // `pxy` IS ALREADY WORLD -- toBufXY adds the scroll. The first version of this
+  // added it a second time, which pushed every test point 128 px past the pan
+  // and made touched() return null for everything, silently falling through to
+  // the viewfinder. It looked exactly like the bug it was written to fix.
+  // Caught by logging what the function actually returned instead of inferring
+  // it from what happened downstream.
+  let best = null, bd = 1e9;
+  BURN.forEach((b, i) => {
+    const dx = (pxy[0] - b.x) / (b.r * 1.25);
+    const dy = (pxy[1] - (b.y - b.lift)) / (b.r * 0.58 * 1.7);
+    const d = dx * dx + dy * dy;
+    if (d <= 1.0 && d < bd) { bd = d; best = i; }
+  });
+  return best;
+};
+
+const press = (cx, cy) => {
+  pxy = toBufXY(cx, cy); pheld = true; downXY = pxy.slice(); moved = false;
+  downAt = ports.now();
+  // NO SLIDING WINDOW. Ivy: "the sliding window sucks. if you can see it you can
+  // see it and if you tap it youve tapped it. thats better."
+  //
+  // The viewfinder decided which pan you meant from where the SCREEN was, and
+  // then the finger had to argue with it. She is right that it earns nothing: a
+  // pan you can see is a pan you can hit, and a touch that lands on no pan
+  // should do nothing rather than be helpfully redirected somewhere else. So
+  // the finger is the only authority now and `selected()` is left with the one
+  // job it is actually good at -- deciding which burner the till rides on.
+  const hit = touched();
+  onPan = true;
+  dragY = cy; dragS = scrollY; dragSX = scrollX; downCX = cx;
+  // A TIMING GAME COMMITS ON PRESS. Everywhere else a tap is decided on
+  // RELEASE -- it has to be, because release is when you know it was not a
+  // drag. But the shell is swinging, and making the player's aim wait on their
+  // own finger lifting puts their whole reaction time plus up to 450ms of tap
+  // window between the moment they meant and the moment the game heard. The
+  // instant the finger lands IS the answer.
+  // HOLD AND RELEASE. Not tap-and-tap: HOLD.md decided "Cracking the egg is a
+  // hold ... press and hold could determine how well you crack the egg", and
+  // the reason is that the hold STEALS YOUR HANDS the way the crank steals
+  // heat. A hand that is holding an egg is not throwing a pan. Tap-and-tap
+  // costs nothing and so means nothing.
+  // PRESS AND HOLD TO START A PAN, ALWAYS. Ivy: "should be press and hold to
+  // start a pan always", and "Tapping to disappear ... triggers a new egg at
+  // the same time."
+  //
+  // take() used to run HERE, on the press itself, which meant a hold and a tap
+  // began identically -- the shell was in your hand after one frame and the
+  // release committed it. So a tap DID start a pan, and the tap you meant as
+  // "plate this" landed on a pan that was empty by the time your finger came
+  // up and started the next egg with it. One gesture, two jobs, and no way to
+  // ask for only one of them.
+  //
+  // Now nothing happens until the press has actually LASTED, and the shell
+  // appearing IS the confirmation that the hold registered -- see the frame
+  // loop. A tap can now only ever plate; a hold can only ever start.
+  pressPan = (hit !== null && STATIONS[hit] && !DINER.pans[hit].locked) ? hit : null;
+  // THE PLATE IN THE HAND. A press on the resting plate picks it up (carry);
+  // release over a pan plates that pan, release elsewhere slides it home, a
+  // tap sends it. Ivy: "if we drag the plate to the pan we save an entire gesture."
+  // ...and the plate is asked FIRST: on its way home it crosses the pans, and a
+  // press on it there must not become a press on the pan under it
+  if (DINER.plate.hit(pxy[0], pxy[1])) { carrying = DINER.plate.carry(pxy[0], pxy[1]); pressPan = null; }
+  evq.push([pxy[0], pxy[1], true]);
+};
+const drag = (cx, cy) => {
+  if (carrying) { const p = toBufXY(cx, cy); DINER.plate.carry(p[0], p[1]); }
+  pxy = toBufXY(cx, cy);
+  // A PRESS THAT MOVES IS A DRAG, NOT A HOLD. Ivy: "Swiping shouldn't ever do
+  // anything but move the view."
+  //
+  // Without this a slow swipe was an accidental BIN: the finger sits still for
+  // the first fifth of a second while it gets going, that clears HOLD_MIN, and
+  // the pan starts tipping under a gesture the player meant as a scroll.
+  // Measured -- a 30-step drag threw the food away and did not even scroll,
+  // which is the worst possible pair of outcomes for a swipe.
+  //
+  // SLOP is in canvas pixels, so about 8 screen pixels on the phone: past a
+  // finger's own wobble, well under any real swipe.
+  if (downXY && (Math.abs(pxy[0] - downXY[0]) > SLOP ||
+                 Math.abs(pxy[1] - downXY[1]) > SLOP)) {
+    pressPan = null; binning = null; moved = true;
+  }
+  // A drag scrolls the viewfinder -- which is also how you select, so there is
+  // no mode to be in and nothing to explain. Not while an egg is in the hand:
+  // then the drag is you aiming it.
+  // A SIDEWAYS SWIPE GOES TO THE NEXT STOVE. Decided by the first move past
+  // SLOP: more across than down is a swipe between meals; it follows the
+  // finger and snaps on release. Down is the scroll it always was.
+  if (dragY !== null && holding === null && !carrying) {
+    const dxs = (downCX - cx) / SCALE, dys = (dragY - cy) / SCALE;
+    if (!swiping && Math.abs(dxs) > SLOP && Math.abs(dxs) > Math.abs(dys) * 1.2) swiping = true;
+    if (swiping) scrollX = Math.max(0, Math.min((STOVES - 1) * W, dragSX + dxs));
+    else scrollY = clampScroll(dragS + dys, scrollLimit());
+  }
+  if (pheld) evq.push([pxy[0], pxy[1], true]);
+};
+const release = () => {
+  // YOU CAN ALWAYS PLATE. Ivy: "you should always be allowed to plate even if
+  // youre wrong to do so."
+  //
+  // Plating used to ride on pointer.js's `tapped`, which decides tap-vs-drag by
+  // DISTANCE AND DURATION -- correct for its own job, and it quietly made
+  // plating conditional on holding still AND letting go fast enough. Measured:
+  // 80ms plates, 300ms plates, 500ms does not. A pull that silently fails is
+  // the worst thing an input can do, and this one failed for the reason least
+  // visible to the player: they held on a moment too long.
+  //
+  // So plating asks the one question it should: DID THIS FINGER SWIPE. Not how
+  // long it stayed. A hold that reached the bin has already emptied the pan, so
+  // there is nothing here to plate and the two never collide.
+  if (carrying) {
+    carrying = false;
+    const k = touched();
+    if (!moved) { DINER.plate.state = Plate.HOME; DINER.send(); }              // a tap on the plate sends it
+    else if (k !== null && DINER.pans[k] && DINER.pans[k].dropped && !DINER.pans[k].locked) {
+      // set down on a cooking pan: plated here and now, judged at the release
+      const q = DINER.serve(k, 0);
+      if (q !== null) { lastQ = q; lastAt = ports.now() / 1000; }
+      if (DINER.plate.state === Plate.CARRY) DINER.plate.drop();              // refused (already busy): it goes home
+    } else DINER.plate.drop();
+  } else
+  if (!moved && holding === null && pheld) {
+    const k = touched();
+    if (k === null) { /* a touch on no pan is a touch on no pan */ } else
+    if (DINER.pans[k] && DINER.pans[k].dropped && !DINER.pans[k].locked)
+      plateNow = { i: k, ago: (ports.now() - downAt) / 1000 };
+  }
+  if (swiping) {                                             // a swipe past a quarter stove commits in its direction; short, it comes back
+    const from = Math.round(dragSX / W), d = scrollX - dragSX;
+    const to = Math.abs(d) > W / 4 ? from + Math.sign(d) : from;
+    snapX = Math.max(0, Math.min(STOVES - 1, to)) * W; swiping = false;
+  }
+  pheld = false; dragY = null; pressPan = null; binning = null; extinguishing = null; downXY = null;
+  if (holding !== null && STATIONS[holding] && STATIONS[holding].hold) {
+    // START FIRST, THEN DROP. Ivy: "Missing the egg should break it."
+    //
+    // It already did break it -- Station.drop() ends with `if (|off| > RIM)
+    // this.egg.breakYolk(...)`, "not a dice roll: you missed the pan". And
+    // `Station.egg` is `this.pan.egg`, while DINER.start() calls newEgg(). So
+    // the shell was aimed, the miss was judged, the yolk was broken, and then a
+    // brand new unbroken egg was put in the pan on the very next line. Every
+    // miss in the game was computed and thrown away.
+    //
+    // The Diner charges stock, seeds the food and lands it -- the same call the
+    // Python's cook makes when he starts a dish himself -- so it has to go
+    // first, and the minigame's verdict lands on the egg that stays.
+    // ...unless the hold already started it: a 'more' station (sausage) and a
+    // drape start on the PRESS, so a second start here is refused by the Diner
+    // -- and gate 11 counts the refused call as a second start. Ask once.
+    const wasDropped = DINER.pans[holding].dropped;
+    const drape = holdKind(DINER.pans[holding].item, DINER.pans[holding], STATIONS[holding]) === 'drape';
+    if (!wasDropped) DINER.start(holding);
+    const off = STATIONS[holding].drop();
+    // BACON COSTS PER SLICE (Ivy). The till prices a SIDE (three slices); each
+    // lay is stock hitting the iron, so it is charged a third of a side --
+    // start() paid for a whole side on the first press, and two thirds of
+    // that come back; every slice after the first pays its third.
+    if (drape) {
+      const third = Math.round(TILLMOD.stockCost(DINER.pans[holding].item) / 3);
+      if (!wasDropped) DINER.till.cents += 2 * third; else DINER.till.cents -= third;
+    }
+    lastOff = off; lastAt = ports.now() / 1000;
+    committed = holding;
+  }
+  holding = null;
+  evq.push([pxy[0], pxy[1], false]);
+};
+
+addEventListener('mousedown', e => press(e.clientX, e.clientY));
+addEventListener('mousemove', e => { if (e.buttons) drag(e.clientX, e.clientY); });
+addEventListener('mouseup', release);
+addEventListener('touchstart', e => press(e.touches[0].clientX, e.touches[0].clientY),
+                 { passive: true });
+addEventListener('touchmove', e => { drag(e.touches[0].clientX, e.touches[0].clientY);
+  e.preventDefault(); }, { passive: false });
+addEventListener('touchend', release, { passive: true });
+addEventListener('wheel', e => {
+  scrollY = clampScroll(scrollY + e.deltaY / SCALE, scrollLimit());
+}, { passive: true });
+
+// THE PHONE IS THE PAN. NORTH_STAR law 3b: on Android the accelerometer is the
+// pan handle -- you move a real object and the physics reads real velocity, so
+// the adjudicator stays deleted exactly as CONTROLS_DECIDED demands. Nothing
+// here decides whether a throw happened; it feeds the same `drive` the mouse
+// feeds, and the same spring reads it.
+//
+// LAW 3c: ONE SHAKE TURNS EVERYTHING TURNABLE. Ivy: "maybe you flip all
+// available food to flip. so dont do it unless you won't break a yolk too fuss
+// with the sausages." So the question is never WHICH pan -- it is whether this
+// is the instant for all of them. The stove becomes one instrument.
+//
+// Which is also why motion does NOT obey the viewfinder (law 3d): you are
+// shaking an object, and objects are not aimed.
+let motionOn = false;
+// GRAVITY IS NOT A GESTURE. This read `accelerationIncludingGravity` raw, with
+// a comment claiming the constant was deliberate -- "a pan you are holding has
+// weight, and the resting tilt IS the pan sitting level". That reasoning was
+// wrong and the consequence was severe: a phone held STILL in portrait feeds a
+// constant ~9.8 down one axis, which pins `drive` at about +10.8 forever. Two
+// things follow, both measured:
+//
+//   the throw never fires  -- a real shake has to overcome a permanent bias
+//                             before it can reach the away threshold at all
+//   THE EGG GETS BINNED    -- `pd[1] > 4.6 && drive[1] > 4.2` is the tip-out
+//                             condition, and gravity holds both true forever.
+//                             Held still for two seconds, `tip` reaches 1.87s
+//                             against a 0.55s threshold. The food is scraped
+//                             into the bin while the phone sits on the table.
+//
+// Ivy, holding it: "doesn't flip doesn't burn."
+//
+// So a slow follower tracks the gravity vector and is subtracted out. What is
+// left is MOVEMENT. The follower is fast enough to re-learn "down" when the
+// phone is turned over, and slow enough that a shake passes straight through.
+const GRAV = [0, 0];
+function startMotion() {
+  if (motionOn) return;
+  motionOn = true;
+  addEventListener('devicemotion', (e) => {
+    const a = e.accelerationIncludingGravity || e.acceleration;
+    // Answerable rather than assumable: "is the accelerometer reaching this
+    // page at all" is one number, and without it the only way to find out is to
+    // ask Ivy to shake her phone and report back. It answered -- 70 events in
+    // two seconds, none null, on the phone over adb -- so the sensor was never
+    // the problem and the gesture was.
+    window.__MOTION_EVENTS = (window.__MOTION_EVENTS || 0) + 1;
+    if (!a) { window.__MOTION_NULL = (window.__MOTION_NULL || 0) + 1; return; }
+    // THE WRIST. A pan toss is a ROTATION with a snap back, and the phone has a
+    // gyroscope -- see js/sim/toss.js for the measured shape of one. This is why
+    // the only gesture that used to work was an unnatural sudden lift: the game
+    // was listening to translation alone, and translation is the half of a toss
+    // that a lift can fake.
+    const now = ports.now() / 1000;
+    const gdt = Math.min(0.1, Math.max(1 / 240, now - (window.__GT || now)));
+    window.__GT = now;
+    const power = TOSS.feed(pick(e.rotationRate), gdt);
+    if (power > 0) { tossAt = now; tossPower = power; }
+    const ax = a.x || 0, ay = a.y || 0;
+    GRAV[0] += (ax - GRAV[0]) * 0.06;
+    GRAV[1] += (ay - GRAV[1]) * 0.06;
+    MOTION[0] = ax - GRAV[0];
+    MOTION[1] = -(ay - GRAV[1]);
+  }, { passive: true });
+}
+const MOTION = [0, 0];
+// iOS demands a user gesture before it will give up the sensors; Android does
+// not, but asking on the first touch costs nothing and covers both.
+// ONLY iOS HAS ANYTHING TO ASK FOR. `DeviceMotionEvent.requestPermission` is an
+// iOS 13+ API; on Android there is no permission and nothing to wait for -- so
+// gating the listener behind a touch was a door with no lock on it that could
+// nevertheless fail to open. If the first interaction never produced a
+// `touchstart` (a pointer-only path, a preventDefault upstream, a tap that
+// landed before this file ran) the accelerometer was simply never listened to,
+// and no amount of flinging the phone could reach the pan.
+//
+// Ivy: "make a phone fling be a flip pls."
+const _DM = window.DeviceMotionEvent;
+if (_DM && typeof _DM.requestPermission === 'function') {
+  // iOS: must be inside a user gesture, so it waits for the first touch.
+  addEventListener('touchstart', () => {
+    _DM.requestPermission().then((r) => { if (r === 'granted') startMotion(); })
+       .catch(() => {});
+  }, { once: true, passive: true });
+} else {
+  startMotion();      // everything else, immediately
+}
+
+// ---- the frame ---------------------------------------------------------
+let t0 = performance.now(), frames = 0, last = performance.now();
+let lastQ = null, lastAt = -9, lastOff = null, committed = null;
+let eggNoShown = 0;   // which PERFECT egg the #eggno overlay is showing
+// KEEP IT, WITHOUT LEAVING THE STOVE (Ivy, Sep 12 2026: "Going to this page is sudden and weird. It should give a
+// progress bar while you keep playing"). The egg cooks on touchstone; we poll its stage and draw a bar in the corner;
+// when it's ready the bar becomes a download button. The player never leaves the game.
+const EGG_API = 'https://touchstone.locomot.io/egg/';
+const KEEP_EGG = new URLSearchParams(location.search).get('keep') === '1';
+let eggPoll = null;
+function keepEgg(seed) {
+  const el = document.getElementById('eggno'); el.style.display = 'block'; el.style.pointerEvents = 'auto';
+  // AN X (Ivy, Sep 17 2026: "Download your egg needs an x for people who want to just play"): the card can be sent away
+  // at any stage; closing it stops the poll, the egg keeps cooking on touchstone and the link is /egg/<seed>.3mf if wanted.
+  const draw = (label, frac, ready) => {
+    el.innerHTML = `<div onclick="window.__eggClose()" title="just play" style="position:absolute;top:2px;right:8px;cursor:pointer;font:15px ui-monospace,monospace;opacity:.75;padding:0 4px">&times;</div>` +
+      `<div style="font:13px ui-monospace,monospace;letter-spacing:.04em;padding-right:18px">PERFECT EGG #${seed} &mdash; ${label}</div>` +
+      (ready ? `<a href="${EGG_API}${seed}.3mf" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;padding:6px 12px;background:#ffd24a;color:#1c1a17;text-decoration:none;font:13px ui-monospace,monospace;border-radius:4px">download your egg</a>`
+             : `<div style="margin-top:6px;height:6px;background:rgba(255,255,255,.18);border-radius:3px;overflow:hidden"><div style="height:100%;width:${Math.round(frac*100)}%;background:#ffd24a;transition:width .6s"></div></div>`);
+  };
+  draw('keeping it', 0.02, false);
+  if (eggPoll) clearInterval(eggPoll);
+  const tick = async () => {
+    try {
+      const r = await fetch(EGG_API + seed, { headers: { accept: 'application/json' } }); const j = await r.json();
+      if (j.ready) { clearInterval(eggPoll); eggPoll = null; draw('ready to print', 1, true); return; }
+      if (j.progress && j.progress.stage === 'failed') { clearInterval(eggPoll); eggPoll = null; draw('the kitchen dropped this one, sorry', 0, false); return; }
+      const p = j.progress || {}; draw({growing:'growing the white', slicing:'slicing it', packing:'boxing it up', queued:'in the queue'}[p.stage] || 'cooking', p.fraction || 0.02, false);
+    } catch (e) { draw('kitchen is out of reach', 0.02, false); }
+  };
+  tick(); eggPoll = setInterval(tick, 4000);
+}
+window.keepEgg = keepEgg;   // reachable from outside the module (tests, and a console poke)
+window.__eggClose = () => { const el = document.getElementById('eggno'); el.style.display = 'none'; if (eggPoll) clearInterval(eggPoll); eggPoll = null; };
+let FRAMES = 0;
+function frame(now) {
+  // IN DET MODE A FRAME NUMBER NAMES A MOMENT. Wall-clock dt varies with the
+  // machine and integrates into every spring, so two runs of "the same" frame
+  // are not the same picture. A fixed step makes "frame 120 at seed 7" a thing
+  // both builds can be asked for -- which is what the golden image and the
+  // 608-feature swatch loop are both built on.
+  if (STOP !== null && FRAMES >= STOP) { window.__READY = true; return; }
+  if (DET !== null) { ports.tick(1000 / 60); now = ports.now(); }
+  const dt = DET !== null ? 1 / 60 : Math.min(0.1, (now - last) / 1000);
+  last = now;
+  const t = now / 1000;
+  FRAMES++;
+  if (!swiping && scrollX !== snapX) { scrollX += (snapX - scrollX) * Math.min(1, dt * 12); if (Math.abs(scrollX - snapX) < 0.5) scrollX = snapX; }
+  const sy = Math.round(scrollY), sx = Math.round(scrollX);
+
+  // ?amp=1,0 freezes the flame so a browser frame can be diffed against the
+  // Python engine pixel for pixel. Without it the breathing means the two
+  // pictures are never of the same moment and every comparison is a vibe.
+  DINER.step(dt);
+  const amps = FIXED_AMPS || DINER.pans.map((p, i) => {
+    if (p.locked) return 0.0;
+    // A per-burner set of harmonics so no two elements breathe in lockstep --
+    // indexed modulo because a stove can have more burners than the list has
+    // entries; it was a literal [i] in the Python and a six-burner range raised
+    // IndexError on the fifth.
+    const [k1, k2, k3] = [[2,3,1],[3,5,2],[2,5,3],[3,4,1],
+                          [4,3,2],[2,4,5],[5,3,1],[3,2,4]][i % 8];
+    const a = 2 * Math.PI * t * 0.55;
+    const live = (1.0 + 0.09 * Math.sin(a * k3 + i * 1.7)
+                      + 0.07 * Math.sin(t * k1 * 0.9 + i * 2.3))
+               * p.heatMult;
+    LIGHT.get('burner' + i).amp = live;
+    return live;
+  });
+  // Every pan that exists is a piece of GEOMETRY handed to the renderer, not a
+  // picture pasted on afterwards. An unearned station has no pan on it.
+  // THE PAN MOVES. Ivy: "the pan doesn't move." offset() existed on the ported
+  // Pan and nothing ever asked it -- the spring swung, the flip posed, and the
+  // sprite sat at its layout coordinate through all of it. A pan you cannot see
+  // move is a pan you cannot feel, which is most of why the throw felt like
+  // nothing was happening.
+  // FOOD IS LIT BY THE ENGINE. Each station hands its egg to the G-buffer as
+  // albedo + normal + height; the light pass shades it with the burners, the
+  // window and the dome, exactly as it shades the pans.
+  // THE PANS DANCE AS A HINT. Ivy: "They start dancing more when they should
+  // get flipped or served or otherwise interacted with, and dance like
+  // they're upset when something is burning." The record is the clock; the
+  // pan's need is the volume. Idle: a small fall on the strong beats only.
+  // Wanting you (wantsYou 0..1): every beat, force with the want. Burning:
+  // the off-beats too, and the recovery is gone (dance.js upset).
+  {
+    const beats = MUSIC.step(), period = MUSIC.period, energy = MUSIC.energy();
+    for (const st of STATIONS) {
+      if (!st) continue;
+      const dancer = (BURN[st.pan.idx] || {}).dancer; if (!dancer) continue;
+      const p = st.pan, want = p.dropped ? st.wants : 0, burn = p.dropped ? Math.min(1, p.burnAny / 0.35) : 0;
+      // no upset shake when burning -- Ivy: "the shaking doesn't work. just smoke is
+      // enough to know its burning." The dance is only ever the WANT.
+      for (const b of beats) {
+        if (b.off) continue;
+        const idle = b.strength > 0.72 ? 0.14 * b.strength : 0;
+        dancer.strike(Math.max(idle, want * (0.35 + 0.65 * b.strength)));
+      }
+      const disp = dancer.step(dt, period, MUSIC.started ? energy : 0, 0);
+      p.sway = Math.max(-4, Math.min(4, disp * 6.0));   // idle stays under a pixel; wanting 2-3 px; burning hits the cap
+    }
+  }
+  // THE SIZZLE READS THE SAME NUMBER THE STEAM DOES: water leaving x heat.
+  {
+    const states = new Map();
+    for (const st of STATIONS) {
+      if (!st) continue; const p = st.pan;
+      if (!p.dropped) { states.set(p.idx || 0, { evap: 0, dry: 0, fat: 0, burn: 0, heat: 0, fire: p.fire, extinguish: p.extinguish ? 1 : 0 }); continue; }
+      const wet = STEAMMOD.wetness(p.item, p.setness, p.brownness);
+      const w0 = STEAMMOD.WATER[p.item] ? STEAMMOD.WATER[p.item].wet0 : 1;
+      const air = p.flipping || p.landT !== null;
+      const fat = (p.item === 'bacon' || p.item === 'sausage') ? Math.min(1, p.setness * 1.5) * (1 - 0.6 * p.setness) : 0.15 * p.brownness;
+      states.set(p.idx || 0, { evap: air ? 0 : wet, dry: 1 - wet / Math.max(w0, 1e-3), fat, burn: Math.min(1, p.burnAny / 0.5), heat: Math.min(1, (p.heatMult || 1) * 0.6), fire: p.fire, extinguish: p.extinguish ? 1 : 0 });
+    }
+    SIZZLE.step(dt, states); PAN_STATES = states;
+    for (const e of DINER.events) SIZZLE.event(e);
+    DINER.events.length = 0;
+  }
+  const FOODS = [];
+  for (const st of STATIONS) { if (!st) continue; const f = st.material(sy); if (f) FOODS.push(f); }
+  // dev: ?grate=<s> grates for s seconds at the pan's centre once the plate scale is known
+  if (window.__CHEESE > 0) { const st = STATIONS.find(s => s && s.pan.item === 'omelette'); if (st && st.art) { const DISH = window.__DISH; DISH.omelette.ensure(st.pan, st.art.frx); for (let t = 0; t < window.__CHEESE; t += 1 / 60) DISH.omelette.grateAt(st.pan, 0.0, -0.05, 1 / 60); window.__CHEESE = 0; } }
+  if (window.__GRATE > 0) { const st = STATIONS.find(s => s && s.pan.item === 'hash'); if (st) { const DISH = window.__DISH; DISH.hash.ensure(st.pan, st.art.frx); for (let t = 0; t < window.__GRATE; t += 1 / 60) DISH.hash.grateAt(st.pan, 0.05, -0.05, 1 / 60); window.__GRATE = 0; } }
+  // dev: ?bage fast-forwards the laid strips once their plate scale is known
+  if (window.__BAGE > 0 && window.__FF) { window.__FF(); window.__BAGE = 0; }
+  // THE PAN FIRES AS FLUIDS (sim/flame.js): one heat field per burner, stepped
+  // from the pan's fire, packed into one atlas for the light pass
+  const FIRE_AMPS = DINER.pans.map((p, i) => p.locked ? 0 : (QS.has('fire') && i === 0 ? Number(QS.get('fire')) : (p.fire || 0)));   // ?fire=<0..1>: pan 0 alight (dev)
+  let FIRE_FIELD = null;
+  for (let i = 0; i < DINER.pans.length; i++) {
+    const st = PAN_STATES.get(i) || {};
+    const live = { fire: FIRE_AMPS[i], evap: st.evap || 0, burn: st.burn || 0, extinguish: st.extinguish || 0 };
+    const busy = live.fire > 0 || live.evap > 0.02 || live.burn > 0.02 || live.extinguish;
+    if (busy || (FLAMES[i] && FLAMES[i].hot > 0.02)) {
+      if (!FLAMES[i]) FLAMES[i] = new FlameField(() => ports.random());
+      // the sources: the food's silhouette, in the field's own screen rect
+      { const f = FOODS.find(f => f.idx === i), b = RG.burners[i];
+        if (f && f.mask && b) { const R = b.r * 0.9, Sw = 2.8 * R, Sh = Sw * GH / GW; FLAMES[i].setSource(f.mask, f.w, f.h, f.x, f.y, b.x - 0.5 * Sw, (b.y - RG.lift * 0.81462) - MOUTH * Sh, Sw, Sh); }
+        else FLAMES[i].src = null; }
+      FLAMES[i].step(dt, live);
+      FLAMES[i].bytes(FIRE_BYTES, i, live.burn);
+    } else FlameField.clear(FIRE_BYTES, i);
+    FIRE_FIELD = { w: GW, h: GH * DINER.pans.length, data: FIRE_BYTES };
+  }
+  { const mx = Math.round(scrollX) + W * 0.34, my = scrollY + VIEW + 5;   // her mouth, world px
+    if (DINER.ring > 0.9) { FUG.ring(mx, my); DINER.ring = 0; }
+    FUG.step(dt, DINER.lungs, mx, my); }
+  const PLATE_AT = DINER.plate.where(W, VIEW);
+  const ITEMS = DINER.pans.filter(p => !p.locked).map((p) => {
+    const off = p.offset();
+    const fp = p.flipping ? p.flipPose() : [0, 0, 0, 0, 1];
+    const [ld] = p.landT !== null ? p.landPose() : [0, 1];
+    // THE GREASIER THE MORE MIRROR-LIKE (Ivy). pan.grease is mass that left
+    // the food; here it becomes material: metal up, rough down, off the baked
+    // pan's own base. Same numbers as stove_model/pans.py.
+    const gz = Math.max(0, Math.min(1, p.grease || 0));
+    // ...and SEASONING: polished, so it answers the fire harder (diner.py:2788,
+    // +45% response at full mastery -> metal), and the shader darkens the body.
+    const sn = Math.max(0, Math.min(1, p.season || 0));
+    return {key: VESSEL[p.idx || 0] + p.s.r + '_' + p.s.hang,   // the vessel this station wears
+            idx: p.idx || 0,
+            x: p.s.x + off[0] + fp[0],
+            y: p.s.y - (BURN[p.idx] ? BURN[p.idx].lift : 0) + off[1] + fp[1] - Math.round(ld * 0.35),
+            mat: [Math.max(0.05, PANMAN.rough - 0.25 * gz - 0.10 * sn),
+                  Math.min(1.0, PANMAN.metal + 0.18 * gz + 0.12 * sn),
+                  sn]};
+  });
+  ITEMS.push({ key: 'plate', x: PLATE_AT[0], y: PLATE_AT[1], idx: 0 });   // the plate, a lit sprite, wherever the pass has it (stove 0's shelf)
+  // THE RANGE, ONCE PER STOVE ON SCREEN: the same bake, that stove's six
+  // burners, pans, food and fire, blitted at its place in the wider world.
+  const PER = LAY.burners.length, SLOT = GW * GH * 4;
+  for (let k = 0; k < STOVES; k++) {
+    const x0 = k * W - sx;
+    if (x0 >= W || x0 + W <= 0) continue;
+    const inK = (i) => Math.floor((i || 0) / PER) === k;
+    RG.draw(amps.slice(k * PER, (k + 1) * PER),
+            ITEMS.filter(it => inK(it.idx)).map(it => ({ ...it, x: it.x - k * W })),
+            FOODS.filter(f => inK(f.idx)).map(f => ({ ...f, x: f.x - k * W })),
+            FIRE_AMPS.slice(k * PER, (k + 1) * PER), (window.__GT || 0) / 1000,
+            FIRE_FIELD ? { w: GW, h: GH * PER, data: FIRE_BYTES.subarray(k * PER * SLOT, (k + 1) * PER * SLOT) } : null);
+    g.drawImage(RG.canvas, x0, -sy);
+  }
+
+  // The egg is composited over the LIT frame, in pixels, because raw white is
+  // see-through: it has to blend against what is ACTUALLY under it, which is
+  // this pan on this burner at this flame. Blending toward a fixed grey instead
+  // is just grey paint. That is why this reads the frame back rather than
+  // drawing an egg sprite on top.
+  // Drain the hand's actual sequence, then settle on where it is now. The
+  // per-sample dt is the frame split evenly -- what matters is the ORDER and
+  // the distance travelled, which is what a tap-vs-drag is decided on.
+  // pointer.js still wants a pan list, and it stays untouched -- 181 assertions
+  // of tested port. It is handed exactly ONE pan, the selected one, with a box
+  // the size of the screen: the viewfinder has already decided, so the hit test
+  // must never be able to disagree with it. A camera cannot miss.
+  const sel = selected();
+  const pans = BURN.map((b, i) => (i === sel && !b.locked)
+    ? {hitX: W / 2, y: scrollY + VIEW / 2, frx: W, fry: VIEW, locked: false}
+    : {hitX: -999, y: -999, frx: 1, fry: 1, locked: true});
+  let focus = null, wig = null, tapped = null;
+  const nq = evq.length;
+  for (let i = 0; i < nq; i++) {
+    const [ex, ey, eh] = evq[i];
+    const r = ptr.update(pans, ex, ey, eh, dt / (nq + 1));
+    if (ptr.tap !== null) tapped = ptr.tap;
+    focus = r[0]; wig = r[1];
+  }
+  evq.length = 0;
+  const r = ptr.update(pans, pxy[0], pxy[1], pheld, dt / (nq + 1));
+  if (ptr.tap !== null) tapped = ptr.tap;
+  focus = r[0]; wig = r[1];
+  // EVERY PAN GETS THE PHONE'S MOTION; the one under your finger also gets the
+  // finger. A throw is a property of the whole stove, so all four springs see
+  // it and all four decide for themselves whether their food let go -- which is
+  // the entire point of law 3c: one shake, and each pan answers honestly.
+  const mx = MOTION[0] * MOTION_GAIN, my = MOTION[1] * MOTION_GAIN;
+  const shaking = Math.hypot(mx, my) > 0.4;
+  for (let i = 0; i < BURN.length; i++) {
+    const st = STATIONS[i];
+    if (!st) continue;
+    // THE PHONE IS THE PAN; THE FINGER IS THE CAMERA. Ivy: "Swiping shouldn't
+    // ever do anything but move the view not flipping."
+    //
+    // This was `drive = held ? [wig[0] + mx, wig[1] + my] : [mx, my]` -- the
+    // finger's own wiggle added straight into the pan's drive, which is what
+    // let a swipe throw the food. And a swipe ALSO scrolls, so one gesture was
+    // doing two jobs with no way to ask for either. Now the split is clean and
+    // needs no explaining: tilt and toss the phone to move the pan, drag the
+    // glass to move the view.
+    st.pan.heldDirect = false;
+    st.pan.drive = (i === binning) ? [0, BIN_TILT] : [mx, my];
+    // WHERE THE FINGER IS ON THIS PAN, -1..1 across its floor. A dangling
+    // rasher chases this and lags; that lag is the whole of the drape.
+    if (holding === i) {
+      const b = BURN[i];
+      st.aimX = Math.max(-1, Math.min(1, (pxy[0] - b.x) / (b.r * 0.92)));
+      // y is squashed 0.58 for the viewing angle, like every ellipse here, and
+      // held inside the floor so a slice cannot be draped onto the rim
+      st.aimY = Math.max(-0.8, Math.min(0.8, (pxy[1] - (b.y - b.lift)) / (b.r * 0.58 * 0.92)));
+    }
+  }
+  // A PRESS BECOMES A HOLD once it has lasted, and only then does a shell come
+  // out. Deliberately not on the press: see the pointer-down handler.
+  // A HOLD MEANS ONE THING AND THE PAN DECIDES WHICH. An empty pan gets a shell
+  // picked up; a cooking one gets TIPPED AT THE BIN. Ivy: "press and hold on
+  // cooking food should bin."
+  //
+  // Symmetric and worth saying out loud: the TAP is the gentle half -- it plates
+  // -- and the HOLD is the committing half, whichever way round. Nothing new was
+  // invented for the bin; holding simply drives the pan toward the cook, which
+  // is the tipping the pan has always done, so it TILTS while you hold it and
+  // goes over at TIP_OUT. Let go early and it rights itself, because the tip
+  // decays 2.5x faster than it builds.
+  if (pressPan !== null && pheld && (ports.now() - downAt) >= HOLD_MIN && DINER.pans[pressPan] && DINER.pans[pressPan].fire > 0) {
+    // A BURNING PAN: the hold is the extinguisher, whatever is in it
+    extinguishing = pressPan; pressPan = null;
+  }
+  if (pressPan !== null && pheld && (ports.now() - downAt) >= HOLD_MIN) {
+    const bp = DINER.pans[pressPan];
+    // the finger's place on THIS pan, now -- a hold's kind can depend on it (an
+    // omelette folds from its ends); the per-frame aim only tracks a live hold
+    if (bp) { const b = BURN[pressPan], st = STATIONS[pressPan];
+      st.aimX = Math.max(-1, Math.min(1, (pxy[0] - b.x) / (b.r * 0.92)));
+      st.aimY = Math.max(-0.8, Math.min(0.8, (pxy[1] - (b.y - b.lift)) / (b.r * 0.58 * 0.92))); }
+    const dk = bp ? holdKind(bp.item, bp, STATIONS[pressPan]) : undefined;
+    // A DRAPE STATION TAKES ANOTHER SLICE WHILE IT IS ALREADY COOKING -- that is
+    // what draping IS. Gating the hold on `!dropped` sent every drape after the
+    // first straight to the BIN branch, so you got exactly one slice and then
+    // started throwing the pan away.
+    //
+    // Which leaves the honest question of how you bin bacon, and the answer
+    // falls out of her own rule: you drape until the pan is FULL, and once it
+    // will not take another slice, holding tips it out. The gesture never means
+    // two things at once -- it means whichever one the pan still has room for.
+    const wantsDrape = dk === 'drape' && bp && !bp.locked
+                       && !(DISH[bp.item].full && DISH[bp.item].full(bp));
+    // A GRATE ONTO A DISH ALREADY COOKING -- the omelette's cheese: the dish says
+    // when its top will take it (grateOn), and the hold is a grate, not a bin
+    const wantsOnto = bp && !bp.locked && bp.dropped && ((dk === 'grate' && DISH[bp.item].grateOn && DISH[bp.item].grateOn(bp)) || dk === 'fold');
+    if (holding === null && bp && (wantsDrape || wantsOnto || !bp.dropped)
+        && !STATIONS[pressPan].hold) {
+      // The till is asked BEFORE she gets to hold anything -- see Station.take.
+      // A refusal quotes the price on the register instead of going quiet.
+      // A 'more' station starts cooking the instant the hold takes, because the
+      // first slice IS the start -- holding then keeps laying. Everything else
+      // still commits on release.
+      const got = STATIONS[pressPan].take((item) => {
+        const c = DINER.till.canStart(item);
+        if (!c) DINER.shortOf = TILLMOD.stockCost(item);
+        return c;
+      });
+      if (got) {
+        holding = pressPan;
+        const k = holdKind(DINER.pans[pressPan].item, DINER.pans[pressPan], STATIONS[pressPan]);
+        if (k === 'more') { DINER.start(pressPan); committed = pressPan; }
+        // A DRIZZLE, NOT A LADLE DUMPED. Ivy: "needs to be a drizzle-pour. This
+        // is getting all out at once in a blob." The pan goes live on the
+        // press so the puddle exists and grows under the stream for as long as
+        // the finger is down; letting go only ends it. Stock is charged the
+        // moment batter touches the iron (HOLD.md), which is now.
+        if ((k === 'amount' || k === 'grate') && !DINER.pans[pressPan].dropped) { DINER.start(pressPan); committed = pressPan; }   // a grate starts on the press too: the potato is in the hand
+        // a drape needs the pan LIVE so the slice it lands has something to
+        // cook on, but the slice itself is not laid until she lets go
+        if (k === 'drape' && !DINER.pans[pressPan].dropped) {
+          DINER.start(pressPan); committed = pressPan;
+        }
+      }
+      pressPan = null;
+    } else if (bp && bp.dropped && !bp.flipping && !wantsDrape && !wantsOnto) {
+      binning = pressPan;
+      // ONE PRESS, ONE ROLE, DECIDED WHEN THE HOLD BEGINS. `pressPan` is
+      // released here for the same reason the branch above releases it: without
+      // it, a hold that reaches the bin empties the pan and then the SAME
+      // unbroken press falls straight into the empty-pan branch above and picks
+      // up a fresh shell. Measured: scrape0 immediately followed by start0 --
+      // binning a dish and starting the next one with one gesture, which is the
+      // "steps on / triggers a new egg" failure wearing different clothes.
+      // `binning` carries the tilt from here on and is cleared by the release
+      // or by the pan going empty.
+      pressPan = null;
+    }
+  }
+  // ...and it stops the moment there is nothing left to tip out, or the finger
+  // moves off. A latch that outlives its reason is how the second egg went
+  // invisible; this one is cleared from the state it describes.
+  if (binning !== null && (!pheld || !DINER.pans[binning] ||
+      !DINER.pans[binning].dropped)) binning = null;
+  if (extinguishing !== null && (!pheld || !DINER.pans[extinguishing] || DINER.pans[extinguishing].fire <= 0)) extinguishing = null;
+  for (const p of DINER.pans) p.extinguish = (p.idx === extinguishing) && pheld;
+  // A TOSS THROWS THE PAN YOU ARE LOOKING AT. Not every pan: the viewfinder has
+  // already decided which one is yours, and a flick of the wrist that emptied
+  // the whole stove would be a gesture nobody could aim.
+  if (tossAt > 0) {
+    tossAt = 0;
+    // A SHAKE IS NOT AIMED. You did not shake one burner, you shook the stove,
+    // so every pan with something in it turns. With the viewfinder gone there is
+    // no "selected" pan for a gesture that never touched the glass, and picking
+    // one would be the game guessing again.
+    //
+    // strength becomes FLAIR, the same channel an off-axis throw uses: a hard
+    // toss goes higher and hangs longer. flip() refuses if it is already in the
+    // air, so a sustained shake cannot stack throws.
+    for (const p of DINER.pans) {
+      if (!p || p.locked || !p.dropped) continue;
+      const d = DISH[p.item];
+      if (d && d.throw) d.throw(p, tossPower);       // a dish that is never turned (the omelette: a stir, or a tear)
+      else p.flip(tossPower);
+    }
+  }
+  if (plateNow !== null) {
+    const tapped = plateNow.i; const ago = plateNow.ago;
+    plateNow = null;
+    // A TAP IS THE WHOLE JUDGEMENT OF THE GAME. Ivy: "i should have to decide
+    // when to pull it." An empty pan gets a fresh egg; a cooking one gets
+    // plated, whatever state it is in -- there is no "not ready yet", because
+    // a pull that silently fails is the worst thing an input can do.
+    const st = STATIONS[tapped];
+    // The press already handled a commit on this station; a tap is a press
+    // plus a release, so without this the release would immediately pick a
+    // fresh egg back up and the shell would never leave your hand.
+    // a release that committed a crack is not also a tap
+    if (committed === tapped) { committed = null; }
+    else if (DINER.pans[tapped].dropped) {
+      // A TAP ON COOKING FOOD FLIPS THAT PAN. Ivy: "Tapping pans of food should
+      // flip the individual pan." The shake still turns everything turnable;
+      // the tap is the aimed one. A dish that takes the throw (the omelette's
+      // stir) takes the tap the same way.
+      const tp = DINER.pans[tapped], td = DISH[tp.item];
+      if (td && td.throw) td.throw(tp, 0.5); else tp.flip(0.5);
+    } else if (false) {
+      // JUDGED AS OF THE TOUCH-DOWN. A tap must resolve on release to be told
+      // from a drag, and at full heat the egg's PERFECT window is 0.26s, so
+      // 100ms of latency would eat 38% of it. The player committed when the
+      // finger landed. serve() does the rest: the verdict, the till, the fire,
+      // the mastery ledger and whatever unlocks because of it.
+      const q = DINER.serve(tapped, ago);
+      if (q !== null) { lastQ = q; lastAt = t; }
+    }
+  }
+
+  // The stations no longer COOK -- the Diner does. They carry the heat down so
+  // a held shell knows whether its burner is lit, and they draw.
+  let live = false;
+  for (let i = 0; i < STATIONS.length; i++) {
+    if (!STATIONS[i]) continue;
+    STATIONS[i].step(dt, DINER.heat * amps[i]);
+    live = true;
+  }
+  if (live) {
+    const im = g.getImageData(0, 0, W, VIEW);
+    // buf.js's shape, wrapped straight around the canvas's own bytes -- no copy
+    const buf = {w: W, h: VIEW, px: im.data};
+    for (const st of STATIONS) if (st) st.draw(buf, W, VIEW, sy, sx);
+    // THE RANGE'S OWN READOUT, under the burner it belongs to, in WORLD space --
+    // `- sy` is what makes it part of the picture rather than on top of it.
+    // THE PLATE, over the stations and under nothing. It carries food that the
+    // pans have stopped drawing, so it must come after them.
+    DINER.plate.draw(buf, sy, sx);
+    FUG.draw(buf, sx, sy);                                     // her smoke, over everything: it crosses the picture
+    if (DINER.shortOf > 0) { READOUT.short(DINER.shortOf); DINER.shortOf = 0; }
+    READOUT.step(dt, DINER.till.cents, DINER.lastWord, DINER.served);
+    // KEEP IT is OFF in the game (Ivy, Sep 17 2026, the morning it went on itch: "Lets lose the download your egg. Makes
+    // the game look weird"). keepEgg() and the touchstone kitchen still exist; `?keep=1` turns the card back on for us.
+    if (KEEP_EGG && DINER.lastEgg && DINER.lastEgg.n !== eggNoShown) { eggNoShown = DINER.lastEgg.n; keepEgg(DINER.lastEgg.seed); }
+    // THE TILL BELONGS TO THE RANGE, NOT TO ONE BURNER. This drew above the
+    // SELECTED burner and skipped locked ones -- so once the scroll limit was
+    // extended far enough to centre the locked station, the money simply
+    // vanished. Gate 9 caught it the same minute it appeared. It rides the
+    // nearest burner you can actually cook on.
+    let rb = BURN[sel];
+    if (!rb || rb.locked) {
+      const mid = sy + VIEW / 2;
+      let bd = 1e9;
+      BURN.forEach((b) => {
+        if (b.locked) return;
+        const d = Math.abs(b.y - mid);
+        if (d < bd) { bd = d; rb = b; }
+      });
+    }
+    // ON THE LANDSCAPE STOVE the back row sits at y 43, so `y - 42` would put
+    // the till above the frame. It stays on the range: clamped to the top edge.
+    // the WORD stays over the pan it judges; the MONEY prints on the register's tape
+    if (rb && !rb.locked) READOUT.draw(buf, rb.x - sx, Math.max(6, rb.y - sy - 42), !!DISPLAY);
+    for (let k = 0; k < STOVES; k++) {                         // every stove's shelf wears the same register and jar
+      const ox = k * W - sx; if (ox >= W || ox + W <= 0) continue;
+      if (DISPLAY) READOUT.drawDisplay(buf, [DISPLAY[0] + ox, DISPLAY[1] - sy, DISPLAY[2] + ox, DISPLAY[3] - sy]);
+      if (JAR_LABEL) drawLabel(buf, [JAR_LABEL[0] + ox, JAR_LABEL[1] - sy, JAR_LABEL[2] + ox, JAR_LABEL[3] - sy], 'TIPS');
+    }
+    g.putImageData(im, 0, 0);
+  }
+
+  // NO 2D PAN BLIT. Pans used to be pre-shaded PNGs pasted on with a warm
+  // gradient washed over them; they are geometry now and were lit in the pass
+  // above, along with the range, under one tonemap and one palette.
+
+  frames++;
+  // the framerate is a developer's number, so it goes where developers look
+  if (now - t0 > 1000) { window.__FPS = frames * 1000 / (now - t0);
+    frames = 0; t0 = now; }
+  // fit() runs before anything has been drawn, so the first sample comes from
+  // here. Every 40th frame, not every frame: getImageData is a GPU sync, and
+  // the wall's value only moves when the light bake does.
+  if ((frames & 39) === 0) wallBars();
+  requestAnimationFrame(frame);
+}
+if (COOK) for (let k = 0; k < DINER.pans.length; k++) DINER.start(k);
+// ?grate=<s>: pan 0 becomes a hash station and is GRATED for s seconds at the centre (dev)
+if (QS.has('grate')) {
+  const { DISH } = await import('./js/dish.js');
+  const p0 = DINER.pans[0];
+  p0.locked = false; p0.setItem('hash'); DISH.hash.make(p0); p0.dropped = true;
+  window.__GRATE = Number(QS.get('grate')) || 3; window.__DISH = DISH;
+}
+// ?dotdrag=1: Dot takes a drag at boot (dev: to see her smoke arrive)
+if (QS.has('dotdrag')) { DINER.lungs.drag(true); DINER.heart.drag(); }
+if (QS.has('dotring')) DINER.ring = 1.0;                   // dev: a ring at boot
+// ?hollandaise=1[&sauce=good|still|cranked]: pan 0 is the pot with a hollandaise, after that reference cook (dev)
+if (QS.has('hollandaise')) {
+  const { DISH } = await import('./js/dish.js');
+  const p0 = DINER.pans[0];
+  p0.locked = false; p0.setItem('hollandaise'); DISH.hollandaise.make(p0); p0.dropped = true;
+  if (QS.has('sauce')) DISH.hollandaise.script(p0, QS.get('sauce'));
+}
+// ?omelette=1&oage=<s>[&pour=<V>]: pan 0 becomes an omelette aged s seconds (dev)
+if (QS.has('omelette')) {
+  const { DISH } = await import('./js/dish.js');
+  const p0 = DINER.pans[0];
+  p0.locked = false; p0.setItem('omelette'); DISH.omelette.make(p0); p0.dropped = true;
+  DISH.omelette.poured(p0, QS.has('pour') ? Number(QS.get('pour')) : 2.6); p0.spread = p0.pourAmount;
+  p0.sides[1 - p0.face] = QS.has('oage') ? Number(QS.get('oage')) : 0;
+  if (QS.has('stir')) { p0.stir = Number(QS.get('stir')) || 1; p0.stirT = 9; }          // stirred that much, swirl over
+  if (QS.has('cheese')) { window.__CHEESE = Number(QS.get('cheese')) || 3; window.__DISH = DISH; }   // grate cheese for s seconds once the plate scale is known
+  if (QS.has('fold')) { const tip = Number(QS.get('fold')); const side = tip <= 0 ? 1 : -1; p0.fold = { side, tip, line: 0.5 * (side * 0.95 + tip), cracked: QS.has('crack') }; }   // folded from the far end to tip X
+  if (QS.has('peel')) { p0.folding = { side: 1, peel: Number(QS.get('peel')), tip: 0.95 }; }
+  if (QS.has('tear')) { p0.tears = [[0.8, 0.45, 0.24], [3.6, 0.5, 0.3]].slice(0, Number(QS.get('tear')) || 1); p0.torn = p0.tears.length; }
+}
+// ?hash=1&hage=<s>[&flip=1]: pan 0 becomes a hash brown pile aged s seconds (dev)
+if (QS.has('hash')) {
+  const { DISH } = await import('./js/dish.js');
+  const p0 = DINER.pans[0];
+  p0.locked = false; p0.setItem('hash'); DISH.hash.make(p0); p0.dropped = true;
+  const s = QS.has('hage') ? Number(QS.get('hage')) : 0;
+  p0.sides[1 - p0.face] = s;
+  if (QS.has('flip')) { p0.face = 1; p0.sides = [s, 0]; }
+}
+// ?sausage=1&sage=<s>: pan 0 becomes a sausage pan with three links, aged s seconds (dev)
+if (QS.has('sausage')) {
+  const { DISH } = await import('./js/dish.js');
+  const p0 = DINER.pans[0];
+  p0.locked = false; p0.setItem('sausage'); DISH.sausage.make(p0); p0.dropped = true;
+  DISH.sausage.add(p0); DISH.sausage.add(p0);
+  const s = QS.has('sage') ? Number(QS.get('sage')) : 0;
+  p0.sides[1 - p0.face] = s;
+}
+// ?pour=V: pan 0 becomes a pancake poured at volume V (dev; the game pours by the hold)
+if (QS.has('pour')) {
+  const { DISH } = await import('./js/dish.js');
+  const p0 = DINER.pans[0];
+  p0.locked = false; p0.setItem('pancake'); DISH.pancake.make(p0); p0.dropped = true;
+  DISH.pancake.poured(p0, Number(QS.get('pour')));
+}
+if (GREASE !== null) for (const p of DINER.pans) p.grease = GREASE;
+// ?bacon=1&bage=<s>: two laid slices in pan 0 -- one straight across (it will
+// overhang), one folded -- at `bage` seconds of cooking. A dev switch so the
+// material can be rendered headless; the game lays bacon by the drape.
+if (QS.has('bacon')) {
+  const { DISH } = await import('./js/dish.js');
+  const BACON = await import('./js/art/bacon.js');
+  const p0 = DINER.pans[0];
+  p0.locked = false; p0.setItem('bacon'); DISH.bacon.make(p0); p0.dropped = true;
+  const age = QS.has('bage') ? Number(QS.get('bage')) : 0;
+  const mk = (seed, lay) => { const r = new BACON.Rasher(seed); r.released = true; r.at = lay[0]; r.lay = lay; r.age = age; return r; };
+  p0.rashers.push(mk(11, [[-1.07, QS.has('front') ? 0.82 : 0.38], [1.07, QS.has('front') ? 0.82 : 0.38]]));   // &front=1: laid across the near rim
+  p0.rashers.push(mk(12, [[-0.75, -0.55], [0.45, -0.55], [0.45, 0.0], [-0.5, 0.0]]));
+  window.__BAGE = age;
+  window.__FF = () => { for (let t = 0; t < age; t += 1 / 30) DISH.bacon.step(1 / 30, p0); };
+}
+if (SEASON !== null) DINER.skill.level = () => SEASON;
+document.body.classList.add('lit');   // the stove is lit: drop the loading line (the first public load ran ~8 s black through the tunnel, Sep 12 2026)
+requestAnimationFrame(frame);
+// A HANDLE ON THE GAME FROM OUTSIDE IT. Module scope is not window scope, so
+// none of this is reachable from a test without saying so. Everything a
+// headless play-through needs to assert on, and nothing it could cheat with.
+window.__G = {
+  music: MUSIC, sizzle: SIZZLE,
+  stations: STATIONS, burners: BURN, till: DINER.till, ptr, stove: DINER.stove, diner: DINER,
+  geom: () => ({rect: c.getBoundingClientRect(), scale: SCALE, scrollY, scrollX}),
+  read: () => STATIONS.map(s => s && ({
+    dropped: s.pan.dropped, setness: +s.pan.setness.toFixed(4),
+    brown: +s.pan.brownness.toFixed(3), burn: +s.pan.burnAny.toFixed(3),
+    grip: +s.pan.grip.toFixed(3), wants: +s.wants.toFixed(2),
+    face: s.pan.face, flipping: s.pan.flipping, broken: s.egg.broken || 0,
+  })),
+};
+window.__RANGEPNG = () => RG.canvas.toDataURL();     // the RANGE only
+// EVERYTHING, as composited: range, pans, food, shell. `parity.py` reads
+// __RANGEPNG and reports PARITY OK while 1,290 lines of live JS are verified by
+// nothing at all. This is the one the golden compares.
+window.__FRAMEPNG = () => c.toDataURL();
+window.__FRAMES = () => FRAMES;
+window.__ST = { N, earned, burners: BURN.map(b => ({ y: b.y, locked: b.locked })) };
+
+// Register the cache so the game keeps working when the host does not.
+if ('serviceWorker' in navigator)
+  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+</script>
+<div id="eggno" style="display:none;position:fixed;left:50%;bottom:10px;transform:translateX(-50%);font:14px ui-monospace,monospace;color:#f6e7b0;background:rgba(0,0,0,.72);padding:6px 12px;border-radius:6px;z-index:50;pointer-events:none;letter-spacing:.04em"></div>

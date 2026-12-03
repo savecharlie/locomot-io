@@ -1,0 +1,226 @@
+{
+ "n": 8,
+ "w": 512,
+ "h": 48,
+ "rashers": [
+  {
+   "pig": 1,
+   "x_frac": 0.3,
+   "fat_pct": 40.9,
+   "fatness": 1.44,
+   "lean_bands": [
+    "cutaneous trunci",
+    "latissimus dorsi",
+    "deep pectoral",
+    "rectus abdominis",
+    "external oblique"
+   ]
+  },
+  {
+   "pig": 2,
+   "x_frac": 0.357,
+   "fat_pct": 33.2,
+   "fatness": 1.07,
+   "lean_bands": [
+    "cutaneous trunci",
+    "latissimus dorsi",
+    "deep pectoral",
+    "rectus abdominis",
+    "external oblique"
+   ]
+  },
+  {
+   "pig": 3,
+   "x_frac": 0.414,
+   "fat_pct": 48.1,
+   "fatness": 1.15,
+   "lean_bands": [
+    "cutaneous trunci",
+    "latissimus dorsi",
+    "deep pectoral",
+    "rectus abdominis",
+    "external oblique"
+   ]
+  },
+  {
+   "pig": 4,
+   "x_frac": 0.471,
+   "fat_pct": 45.6,
+   "fatness": 1.43,
+   "lean_bands": [
+    "cutaneous trunci",
+    "latissimus dorsi",
+    "deep pectoral",
+    "rectus abdominis",
+    "external oblique"
+   ]
+  },
+  {
+   "pig": 5,
+   "x_frac": 0.529,
+   "fat_pct": 31.0,
+   "fatness": 0.71,
+   "lean_bands": [
+    "cutaneous trunci",
+    "latissimus dorsi",
+    "deep pectoral",
+    "rectus abdominis",
+    "external oblique"
+   ]
+  },
+  {
+   "pig": 6,
+   "x_frac": 0.586,
+   "fat_pct": 35.1,
+   "fatness": 0.76,
+   "lean_bands": [
+    "cutaneous trunci",
+    "latissimus dorsi",
+    "deep pectoral",
+    "rectus abdominis",
+    "external oblique"
+   ]
+  },
+  {
+   "pig": 7,
+   "x_frac": 0.643,
+   "fat_pct": 45.3,
+   "fatness": 1.18,
+   "lean_bands": [
+    "cutaneous trunci",
+    "latissimus dorsi",
+    "deep pectoral",
+    "rectus abdominis",
+    "external oblique"
+   ]
+  },
+  {
+   "pig": 8,
+   "x_frac": 0.7,
+   "fat_pct": 52.0,
+   "fatness": 1.38,
+   "lean_bands": [
+    "cutaneous trunci",
+    "latissimus dorsi",
+    "deep pectoral",
+    "rectus abdominis",
+    "external oblique"
+   ]
+  }
+ ],
+ "stops": [
+  {
+   "name": "raw",
+   "t": 1.0,
+   "M": 0.0,
+   "car": 0.0,
+   "den": 0.0655,
+   "char": 0.0,
+   "rendered": 0.0004,
+   "dried": 0.0253,
+   "e_lean": 0.0151,
+   "e_fat": 0.002,
+   "mismatch": 0.0131,
+   "thick_in": 0.125
+  },
+  {
+   "name": "water going",
+   "t": 70.0,
+   "M": 0.0078,
+   "car": 0.0004,
+   "den": 1.0,
+   "char": 0.0,
+   "rendered": 0.2952,
+   "dried": 0.819,
+   "e_lean": 0.3784,
+   "e_fat": 0.0655,
+   "mismatch": 0.3129,
+   "thick_in": 0.125
+  },
+  {
+   "name": "rendered",
+   "t": 190.0,
+   "M": 0.0644,
+   "car": 0.0045,
+   "den": 1.0,
+   "char": 0.0,
+   "rendered": 0.657,
+   "dried": 0.95,
+   "e_lean": 0.423,
+   "e_fat": 0.076,
+   "mismatch": 0.347,
+   "thick_in": 0.125
+  },
+  {
+   "name": "crisp",
+   "t": 330.0,
+   "M": 0.1746,
+   "car": 0.0119,
+   "den": 1.0,
+   "char": 0.0,
+   "rendered": 0.8519,
+   "dried": 0.95,
+   "e_lean": 0.423,
+   "e_fat": 0.076,
+   "mismatch": 0.347,
+   "thick_in": 0.125
+  },
+  {
+   "name": "gone",
+   "t": 620.0,
+   "M": 0.4482,
+   "car": 0.0308,
+   "den": 1.0,
+   "char": 0.0,
+   "rendered": 0.974,
+   "dried": 0.95,
+   "e_lean": 0.423,
+   "e_fat": 0.076,
+   "mismatch": 0.347,
+   "thick_in": 0.125
+  }
+ ],
+ "colours": {
+  "FAT": [
+   244.0,
+   238.0,
+   224.0
+  ],
+  "BACON_LEAN": [
+   196.0,
+   104.0,
+   98.0
+  ],
+  "BACON_SET": [
+   164.0,
+   94.0,
+   80.0
+  ],
+  "BACON_MID": [
+   185.0,
+   63.0,
+   18.0
+  ],
+  "BACON_BROWN": [
+   150.0,
+   27.0,
+   11.0
+  ],
+  "BACON_EDGE": [
+   103.0,
+   13.0,
+   9.0
+  ],
+  "FAT_HOT": [
+   229.0,
+   178.0,
+   152.0
+  ],
+  "FAT_CRISP": [
+   222.0,
+   122.0,
+   62.0
+  ]
+ },
+ "source": "sketch/bake_rashers.py -- pork.py laminates, substance.py fry stops"
+}

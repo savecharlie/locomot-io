@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phosphor Pitch</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="marquee">
+      <div class="marquee__left">
+        <span class="marquee__label">PHOSPHOR PITCH</span>
+        <span class="marquee__sub">ABSTRACT GUNSPORT // 3V3</span>
+      </div>
+      <div class="marquee__right">
+        <span class="marquee__hint">WASD MOVE</span>
+        <span class="marquee__hint">MOUSE AIM</span>
+        <span class="marquee__hint">LMB FIRE</span>
+        <span class="marquee__hint">PAD LS MOVE</span>
+        <span class="marquee__hint">RS AIM + AUTO</span>
+        <span class="marquee__hint">R RESET</span>
+        <span class="marquee__hint">M MUSIC</span>
+      </div>
+    </header>
+    <main class="viewport">
+      <canvas id="game" width="1600" height="880" aria-label="Phosphor Pitch game canvas"></canvas>
+    </main>
+  </div>
+  <script src="./constants.js?v=3"></script>
+  <script src="./input.js?v=3"></script>
+  <script src="./physics.js?v=3"></script>
+  <script src="./botAI.js?v=3"></script>
+  <script src="./neuralBot.js?v=3"></script>
+  <script src="./cloneBot.js?v=3"></script>
+  <script src="./commanderBot.js?v=3"></script>
+  <script src="./audio.js?v=3"></script>
+  <script src="./rendering.js?v=3"></script>
+  <script src="./gameLoop.js?v=3"></script>
+</body>
+</html>

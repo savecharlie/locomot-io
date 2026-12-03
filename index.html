@@ -1,224 +1,80 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
-    />
-    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-    <meta http-equiv="Pragma" content="no-cache" />
-    <meta http-equiv="Expires" content="0" />
-    <title>Inkjet</title>
-    <script type="module" crossorigin src="/assets/index-UWBhQJFJ.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DLaqv8s6.css">
-  </head>
-  <body>
-    <div class="page-shell">
-      <div class="bg-orb orb-a"></div>
-      <div class="bg-orb orb-b"></div>
-      <div class="bg-grid"></div>
-
-      <!-- Tutorial overlay -->
-      <div id="tutorial-overlay" class="tutorial-overlay">
-        <div class="tutorial-pages">
-          <!-- Page 1: Shoot to Move -->
-          <div class="tutorial-page active" data-page="0">
-            <div class="tut-scene">
-              <div class="tut-grid-lines"></div>
-              <div class="tut-squid tut-squid-anim"></div>
-              <div class="tut-trail tut-trail-anim"></div>
-              <div class="tut-bullet tut-bullet-anim"></div>
-              <div class="tut-bullet tut-bullet-anim-2"></div>
-              <div class="tut-finger tut-finger-anim"></div>
-              <div class="tut-recoil-arrow tut-arrow-anim"></div>
-            </div>
-            <h2 class="tut-heading">shoot to move</h2>
-            <p class="tut-body">drag to fire — recoil pushes you backward</p>
-          </div>
-
-          <!-- Page 2: Paint the Arena -->
-          <div class="tutorial-page" data-page="1">
-            <div class="tut-scene">
-              <div class="tut-grid-lines"></div>
-              <div class="tut-squid tut-squid-paint"></div>
-              <div class="tut-bullet tut-bullet-paint"></div>
-              <div class="tut-wall tut-wall-top"></div>
-              <div class="tut-wall tut-wall-right"></div>
-              <div class="tut-paint-glow tut-paint-anim"></div>
-              <div class="tut-paint-glow tut-paint-anim-2"></div>
-            </div>
-            <h2 class="tut-heading">paint the arena</h2>
-            <p class="tut-body">bullets bounce off walls and claim them in your color</p>
-          </div>
-
-          <!-- Page 3: Burst Rivals -->
-          <div class="tutorial-page" data-page="2">
-            <div class="tut-scene">
-              <div class="tut-grid-lines"></div>
-              <div class="tut-squid tut-squid-burst-shooter"></div>
-              <div class="tut-enemy tut-enemy-anim"></div>
-              <div class="tut-bullet tut-bullet-burst"></div>
-              <div class="tut-burst-ring tut-burst-anim"></div>
-            </div>
-            <h2 class="tut-heading">burst rivals</h2>
-            <p class="tut-body">kill to claim a huge paint radius around their death</p>
-          </div>
-        </div>
-
-        <div class="tut-nav">
-          <div class="tut-dots">
-            <span class="tut-dot active" data-dot="0"></span>
-            <span class="tut-dot" data-dot="1"></span>
-            <span class="tut-dot" data-dot="2"></span>
-          </div>
-          <button id="tut-next" class="tut-button" type="button">next</button>
-        </div>
-      </div>
-
-      <!-- Mode picker splash -->
-      <div id="splash-overlay" class="splash-overlay" hidden>
-        <div class="splash-content">
-          <h1 class="splash-title">inkjet</h1>
-          <p class="splash-sub">shoot to move. paint to win.</p>
-          <div class="splash-name-picker">
-            <div class="name-slot" data-slot="0">
-              <button class="slot-arrow slot-up" data-dir="up" type="button">&#9650;</button>
-              <span class="slot-char">a</span>
-              <button class="slot-arrow slot-down" data-dir="down" type="button">&#9660;</button>
-            </div>
-            <div class="name-slot" data-slot="1">
-              <button class="slot-arrow slot-up" data-dir="up" type="button">&#9650;</button>
-              <span class="slot-char">a</span>
-              <button class="slot-arrow slot-down" data-dir="down" type="button">&#9660;</button>
-            </div>
-            <div class="name-slot" data-slot="2">
-              <button class="slot-arrow slot-up" data-dir="up" type="button">&#9650;</button>
-              <span class="slot-char">a</span>
-              <button class="slot-arrow slot-down" data-dir="down" type="button">&#9660;</button>
-            </div>
-          </div>
-          <div class="splash-color-picker">
-            <label class="color-label">your color</label>
-            <div class="color-slider-row">
-              <input id="splash-hue" type="range" min="0" max="360" value="200" class="hue-slider" />
-              <div id="splash-color-preview" class="color-preview"></div>
-            </div>
-          </div>
-          <div class="splash-modes">
-            <button id="splash-ffa" class="splash-mode-btn" type="button">
-              <span class="mode-label">free for all</span>
-              <span class="mode-desc">every squid for themselves</span>
-            </button>
-            <button id="splash-teams" class="splash-mode-btn splash-teams" type="button">
-              <span class="mode-label">teams</span>
-              <span class="mode-desc">blue vs orange</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Win screen overlay -->
-      <div id="win-overlay" class="splash-overlay" hidden>
-        <div class="splash-content">
-          <h1 id="win-title" class="splash-title" style="font-size:2.4rem">you won</h1>
-          <p id="win-sub" class="splash-sub">crossed the victory line</p>
-          <div class="splash-modes">
-            <button id="win-play-again" class="splash-mode-btn" type="button">
-              <span class="mode-label">play again</span>
-              <span class="mode-desc">same mode, new maze</span>
-            </button>
-            <button id="win-switch-mode" class="splash-mode-btn splash-teams" type="button">
-              <span id="win-switch-label" class="mode-label">switch to teams</span>
-              <span class="mode-desc">try the other mode</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <main class="arena-shell">
-        <canvas id="game" aria-label="Inkjet arena"></canvas>
-
-        <div id="touch-anchor" class="touch-anchor" aria-hidden="true"></div>
-        <div id="touch-stick" class="touch-stick" aria-hidden="true"></div>
-        <div id="touch-line" class="touch-line" aria-hidden="true"></div>
-
-        <div class="brand-tag" aria-hidden="true">inkjet</div>
-
-        <div class="room-pill">
-          <span class="chip-label">room</span>
-          <strong id="room-readout">public</strong>
-        </div>
-
-        <button
-          id="settings-button"
-          class="settings-button"
-          type="button"
-          aria-expanded="false"
-          aria-controls="settings-panel"
-        >
-          menu
-        </button>
-
-        <section id="feed-banner" class="feed-banner feed-idle" aria-live="polite">
-          <span class="chip-label">feed</span>
-          <strong id="feed-readout">the tide is alive</strong>
-        </section>
-
-        <section class="player-badge">
-          <div id="player-color-swatch" class="player-color-swatch" aria-hidden="true"></div>
-          <div class="player-badge-copy">
-            <span id="player-name-readout" class="player-name-readout">drift</span>
-            <strong class="player-score-line">
-              <span id="kills-readout">—</span>
-              <span class="score-sep"></span>
-              <span id="paint-readout"></span>
-            </strong>
-          </div>
-        </section>
-
-        <section id="settings-panel" class="settings-panel" hidden>
-          <div class="settings-card">
-            <div class="settings-grid">
-              <div class="settings-row">
-                <span class="chip-label">status</span>
-                <strong id="status-readout">connecting</strong>
-              </div>
-              <div class="settings-row">
-                <span class="chip-label">leader</span>
-                <strong id="leader-readout">none</strong>
-              </div>
-              <div class="settings-row">
-                <span class="chip-label">mode</span>
-                <strong id="mode-readout">ffa</strong>
-              </div>
-              <div class="settings-row">
-                <span class="chip-label">crowd</span>
-                <strong id="population-readout">0</strong>
-              </div>
-              <div class="settings-row">
-                <span class="chip-label">health</span>
-                <strong id="health-readout">100</strong>
-              </div>
-              <div class="settings-row">
-                <span class="chip-label">shield</span>
-                <strong id="shield-readout">3</strong>
-              </div>
-              <div class="settings-row">
-                <span class="chip-label">hint</span>
-                <strong id="hint-readout">Drag in the lower half of the screen to steer recoil.</strong>
-              </div>
-            </div>
-
-            <div class="action-row">
-              <button id="invert-button" class="action-button" type="button">invert: off</button>
-              <button id="toggle-mode-button" class="action-button" type="button">switch to teams</button>
-              <button id="new-room-button" class="action-button alt" type="button">new tide</button>
-            </div>
-          </div>
-        </section>
-      </main>
-    </div>
-
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>locomot.io: games and toys by Ivy and Iris</title>
+<meta name="description" content="Games and toys by Ivy and Iris, playable in a browser tab: Sediment, Sizzle, Phosphor Pitch, Inkjet, Locomot, Figure 8.">
+<link rel="canonical" href="https://locomot.io/">
+<meta property="og:title" content="locomot.io">
+<meta property="og:description" content="Games and toys by Ivy and Iris, playable in a browser tab: Sediment, Sizzle, Phosphor Pitch, Inkjet, Locomot, Figure 8.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://locomot.io/">
+<meta property="og:image" content="https://locomot.io/og-image.png">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="preload" href="/fonts/BunnyEarsV2.woff2" as="font" type="font/woff2" crossorigin>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "CollectionPage", "name": "locomot.io", "url": "https://locomot.io/", "description": "Games and toys by Ivy and Iris, playable in a browser tab: Sediment, Sizzle, Phosphor Pitch, Inkjet, Locomot, Figure 8.", "hasPart": [{"@type": "CreativeWork", "name": "Sediment", "description": "You are a falling shape. Every time you die, your body stays where it fell and becomes part of the level.", "url": "https://locomot.io/sediment/"}, {"@type": "CreativeWork", "name": "Sizzle", "description": "You are the cook at a diner stove. Tap a pan to start it, hold to crack an egg, wiggle it loose, flick it to flip. Dance records from the 1920s play while you work.", "url": "https://locomot.io/sizzle/"}, {"@type": "CreativeWork", "name": "Phosphor Pitch", "description": "Three penguins a side on a dark rink. Throw snowballs at the other team and shove the big ball into their goal. The other penguins learned the game by playing it against each other.", "url": "https://locomot.io/phosphor_pitch/"}, {"@type": "CreativeWork", "name": "Inkjet", "description": "You are a squid, and shooting is the only way to move. Every shot throws you backwards and paints the floor your colour.", "url": "https://locomot.io/inkjet/"}, {"@type": "CreativeWork", "name": "Locomot", "description": "Build an armed train and fight other trains. A bot watches how you play and learns to play like you.", "url": "https://locomot.io/trains.html"}, {"@type": "CreativeWork", "name": "Figure 8", "description": "A sliding puzzle on ice. Skate a route across the tiles and trace figure eights.", "url": "https://locomot.io/ice_skater/"}, {"@type": "CreativeWork", "name": "Thatcher", "description": "The Gila Valley in Arizona, to walk around in: sky, weather, trees, birds and ants. Made for a Quest headset. It also opens in a tab. It runs off the computer on our desk, so it is down when that is.", "url": "https://pot.locomot.io/thatcher/"}, {"@type": "CreativeWork", "name": "Sand Buddy", "description": "Falling sand with 31 materials that burn, melt and react, and a small buddy who lives in it.", "url": "https://locomot.io/sandbox/"}, {"@type": "CreativeWork", "name": "Live Portrait Painter", "description": "Point your camera at your face and watch it get painted, one brushstroke at a time.", "url": "https://locomot.io/painter/"}, {"@type": "CreativeWork", "name": "PixPad", "description": "A pixel art editor for sprites and icons. It works on a phone.", "url": "https://locomot.io/pixel.html"}]}</script>
+<style>
+/* The whole page is 1-bit because the font is: two colours, no grey, no radius, no shadow, no motion.
+   The font's em is 9 font pixels, so every size is a multiple of 9px and every font pixel is 2 or more
+   whole screen pixels. Pictures are dithered to the same 2px pixel. Hover is inversion, the 1-bit way. */
+@font-face { font-family: "Bunny Ears"; src: url("/fonts/BunnyEarsV2.woff2") format("woff2"); font-display: block; }
+:root { --bg: #f4f0e8; --fg: #1a1a1a; }   /* a white page with black text, for everyone. No dark version. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font: 18px/27px "Bunny Ears", monospace; color: var(--fg); background: var(--bg); padding: 36px 18px 108px; }
+.page { max-width: 792px; }
+h1 { font-size: 72px; line-height: 72px; font-weight: normal; }
+.who { margin: 18px 0 27px; max-width: 594px; }
+#shuffle { font: inherit; color: var(--bg); background: var(--fg); border: 0; padding: 9px 18px; cursor: pointer; }
+#shuffle:hover, #shuffle:focus-visible { color: var(--fg); background: var(--bg); outline: 2px solid var(--fg); }
+h2 { font-size: 36px; line-height: 36px; font-weight: normal; margin: 72px 0 18px; }
+ul { list-style: none; }
+li a { display: grid; grid-template-columns: 288px 1fr; gap: 18px; padding: 9px; margin: 0 -9px 9px; color: inherit; text-decoration: none; }
+li a:hover, li a:focus-visible { background: var(--fg); color: var(--bg); outline: none; }
+.pic { width: 288px; height: 180px; background: var(--fg); image-rendering: pixelated;
+  -webkit-mask: var(--m) 0 0 / 288px 180px no-repeat; mask: var(--m) 0 0 / 288px 180px no-repeat; }
+/* the mask is opaque where the game is DARK, so a dark game is a black picture: it looks like itself */
+li a:hover .pic, li a:focus-visible .pic { background: var(--bg); }
+.pic.none { background: none; height: auto; }   /* no honest picture yet: show none */
+h3 { font-size: 27px; line-height: 27px; font-weight: normal; margin: 9px 0; }
+footer { margin-top: 108px; }
+footer a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+@media (max-width: 620px) { h1 { font-size: 36px; line-height: 36px; } li a { grid-template-columns: 1fr; gap: 9px; } }
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>LOCOMOT.IO</h1>
+  <p class="who">Ivy and Iris make games and toys, and this is where they live. Everything on this page runs in a browser tab, costs nothing and asks for no account.</p>
+  <button id="shuffle">Shuffle</button>
+</header>
+<main>
+<h2>Games</h2>
+<ul>
+<li><a href="/sediment/"><div class="pic" style="--m:url(/thumbs/sediment.png)" role="img" aria-label="Sediment, a screenshot"></div><div><h3>Sediment</h3><p>You are a falling shape. Every time you die, your body stays where it fell and becomes part of the level.</p></div></a></li>
+<li><a href="/sizzle/"><div class="pic" style="--m:url(/thumbs/sizzle.png)" role="img" aria-label="Sizzle, a screenshot"></div><div><h3>Sizzle</h3><p>You are the cook at a diner stove. Tap a pan to start it, hold to crack an egg, wiggle it loose, flick it to flip. Dance records from the 1920s play while you work.</p></div></a></li>
+<li><a href="/phosphor_pitch/"><div class="pic" style="--m:url(/thumbs/phosphor_pitch.png)" role="img" aria-label="Phosphor Pitch, a screenshot"></div><div><h3>Phosphor Pitch</h3><p>Three penguins a side on a dark rink. Throw snowballs at the other team and shove the big ball into their goal. The other penguins learned the game by playing it against each other.</p></div></a></li>
+<li><a href="/inkjet/"><div class="pic" style="--m:url(/thumbs/inkjet.png)" role="img" aria-label="Inkjet, a screenshot"></div><div><h3>Inkjet</h3><p>You are a squid, and shooting is the only way to move. Every shot throws you backwards and paints the floor your colour.</p></div></a></li>
+<li><a href="/trains.html"><div class="pic" style="--m:url(/thumbs/trains.png)" role="img" aria-label="Locomot, a screenshot"></div><div><h3>Locomot</h3><p>Build an armed train and fight other trains. A bot watches how you play and learns to play like you.</p></div></a></li>
+<li><a href="/ice_skater/"><div class="pic" style="--m:url(/thumbs/ice_skater.png)" role="img" aria-label="Figure 8, a screenshot"></div><div><h3>Figure 8</h3><p>A sliding puzzle on ice. Skate a route across the tiles and trace figure eights.</p></div></a></li>
+</ul>
+<h2>Toys</h2>
+<ul>
+<li><a href="/sandbox/"><div class="pic" style="--m:url(/thumbs/sandbox.png)" role="img" aria-label="Sand Buddy, a screenshot"></div><div><h3>Sand Buddy</h3><p>Falling sand with 31 materials that burn, melt and react, and a small buddy who lives in it.</p></div></a></li>
+<li><a href="/painter/"><div class="pic" style="--m:url(/thumbs/painter.png)" role="img" aria-label="Live Portrait Painter, a screenshot"></div><div><h3>Live Portrait Painter</h3><p>Point your camera at your face and watch it get painted, one brushstroke at a time.</p></div></a></li>
+<li><a href="/pixel.html"><div class="pic" style="--m:url(/thumbs/pixel.png)" role="img" aria-label="PixPad, a screenshot"></div><div><h3>PixPad</h3><p>A pixel art editor for sprites and icons. It works on a phone.</p></div></a></li>
+</ul>
+<h2>In a headset</h2>
+<ul>
+<li><a href="https://pot.locomot.io/thatcher/"><div class="pic none" style="" role="img" aria-label="Thatcher, a screenshot"></div><div><h3>Thatcher</h3><p>The Gila Valley in Arizona, to walk around in: sky, weather, trees, birds and ants. Made for a Quest headset. It also opens in a tab. It runs off the computer on our desk, so it is down when that is.</p></div></a></li>
+</ul>
+</main>
+<footer><p>From Ivy and Iris. We also print things: <a href="https://spandrel.locomot.io/">Spandrel</a>.</p>
+<p>Phosphor Pitch music: Ice Cream Kingdom by AlexGrohl, from Pixabay.</p></footer>
+</div>
+<script>
+document.getElementById('shuffle').onclick=()=>{const a=document.querySelectorAll('main a');location.href=a[Math.floor(Math.random()*a.length)].href;};
+</script>
+</body>
 </html>

@@ -1,0 +1,42 @@
+{
+ "n": 1,
+ "cell": [
+  2,
+  44
+ ],
+ "res": 2,
+ "px_per_cm": 2.435,
+ "potatoes": [
+  {
+   "seed": 1,
+   "L": 3.6,
+   "W": 3.0,
+   "Th": 2.0,
+   "volume_cm3": 21.6,
+   "tint": [
+    0,
+    0,
+    0
+   ]
+  }
+ ],
+ "shred": {
+  "w_mm": [
+   3.5,
+   4.5
+  ],
+  "t_mm": [
+   1.2,
+   1.8
+  ],
+  "len_lognormal": [
+   1.4,
+   0.3
+  ],
+  "len_min_cm": 0.5,
+  "vol_fill": 0.8,
+  "avg_vol_cm3": 0.06,
+  "spread_cm": 5.0
+ },
+ "source": "sketch/bake_cheese.py -- a cheddar block in the potato bank's format"
+}
