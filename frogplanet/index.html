@@ -197,7 +197,38 @@ function tongue(r) {      // lashes along the arrow: a near choice -> it and str
   let hit = null, reach = path.length; for (let k = 0; k < path.length && !hit; k++) { const e = G.enemies.find((e) => e.i === path[k]); if (e && fed) { hit = e; reach = k + 1; } }
   G.tongue = { path: path.slice(0, reach), t: 0, fed, hit: !!hit }; play('tongue', 1, 0.9);
   if (hit) { learn('lick'); G.enemies.splice(G.enemies.indexOf(hit), 1); G.score += (hit.kind === 'hunter' ? 15 : 5) * G.level; setTimeout(() => play('gulp', 1, 1.8), 120); FX.push({ k: 'burst', at: hit.i, t: 0, fire: true }); } }
-addEventListener('pointerdown', (e) => { e.preventDefault(); down(e.clientX, e.clientY); }); addEventListener('pointermove', (e) => move(e.clientX, e.clientY));
+/* KEYBOARD, CONTROLLER, MOUSE AND TRACKPAD (Ivy, Dec 20: "we never made it PC and controller accessible. Gotta do both. And track pads too";
+   then, for the keys: "Numpad or qweadzxc to jump. Push it again to jump again. Single jump by default unless the only way that way is double").
+   KEYS: eight directions (number pad, or Q W E / A D / Z X C; the arrows are four of them). A press HOPS at once: to the touching green tile
+   that way, or, when there is none, to the green tile two away that way. A press made mid-hop is kept and runs on landing.
+   CONTROLLER: d-pad hops the same way; the stick points (tile lights; all the way = two away) and A hops.
+   MOUSE / TRACKPAD: the tile a click would hop to lights under the pointer. Two-finger scrolling and pinching do nothing. */
+let INPUT = matchMedia('(pointer: fine)').matches ? 'mouse' : 'touch', padWas = false, stickFar = false, dpadWas = '';
+const D8 = { q: [-1, -1], w: [0, -1], e: [1, -1], a: [-1, 0], d: [1, 0], z: [-1, 1], x: [0, 1], c: [1, 1], arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1],
+  numpad7: [-1, -1], numpad8: [0, -1], numpad9: [1, -1], numpad4: [-1, 0], numpad6: [1, 0], numpad1: [-1, 1], numpad2: [0, 1], numpad3: [1, 1] };
+function spacing() { const y = G.you, [px, py] = scr(T[y.i].c); let sm = 0, n = 0; for (const m of T[y.i].nbs) { const [x, yy] = scr(T[m].c); sm += Math.hypot(x - px, yy - py); n++; } return sm / n; }
+function aimDir(dx, dy, far) { const L = Math.hypot(dx, dy); if (!L || !G || G.dead || G.intro > 0) return; const q = spacing() * (far ? 2 : 1) / 1.4; G.aim = aimFor(dx / L * q, dy / L * q); }
+function dirTile(dx, dy) { const y = G.you, [px, py] = scr(T[y.i].c), want = Math.atan2(dy, dx), TOL = 0.62; let best = null, bd = TOL, bestF = null, bdF = TOL;      /* 0.62 rad = 35 degrees: touching tiles sit 60 degrees apart, so one is always within 30 */
+  for (const r of OPT(y.i)) { if (!G.pads.has(r.j)) continue; const [x, yy] = scr(T[r.j].c); let da = Math.abs(Math.atan2(yy - py, x - px) - want); if (da > Math.PI) da = 2 * Math.PI - da; const near = T[y.i].nbs.includes(r.j);
+    if (near && da < bd) { bd = da; best = r.j; } if (!near && da < bdF) { bdF = da; bestF = r.j; } } return best != null ? best : bestF; }
+function dirHop(dx, dy) { audio(); if (AC && AC.state !== 'running') AC.resume(); if (CREDITS) { CREDITS = false; return; } if (!G || G.dead) { tap(); return; } if (G.intro > 0) return;
+  if (G.you.hop > 0) { G.qdir = [dx, dy]; return; } const t = dirTile(dx, dy); G.aim = null; if (t != null) hop(t); else G.you.bump = 1; }
+function go() { audio(); if (AC && AC.state !== 'running') AC.resume(); if (CREDITS) { CREDITS = false; return; } if (!G || G.dead) { tap(); return; } if (G.aim == null) return; if (G.you.hop > 0) G.queued = G.aim; else hop(G.aim); G.aim = null; }
+function hoverTarget(t) { if (t == null || t < 0 || !G || G.dead || G.intro > 0) return null; const y = G.you; if (!G.pads.has(t) || G.enemies.some((e) => e.i === t)) return null; if (OPT(y.i).some((o) => o.j === t)) return t;
+  const here = len(sub(T[y.i].c, T[t].c)), best = OPT(y.i).filter((o) => G.pads.has(o.j)).sort((a, b) => len(sub(T[a.j].c, T[t].c)) - len(sub(T[b.j].c, T[t].c)))[0]; return best && len(sub(T[best.j].c, T[t].c)) < here ? best.j : null; }
+function inputTick(dt) { if (!G) return; if (G.qdir && !G.you.hop && !G.dead) { const q = G.qdir; G.qdir = null; dirHop(q[0], q[1]); } if (G.dead) G.qdir = null;
+  let pad = null; const pads = navigator.getGamepads ? navigator.getGamepads() : []; for (const p of pads) if (p && p.connected) { pad = p; break; } if (!pad) return;
+  const b = (i) => !!(pad.buttons[i] && pad.buttons[i].pressed), dx = (b(15) ? 1 : 0) - (b(14) ? 1 : 0), dy = (b(13) ? 1 : 0) - (b(12) ? 1 : 0), dk = dx + ',' + dy;
+  if ((dx || dy) && dk !== dpadWas) { INPUT = 'pad'; dirHop(dx, dy); } dpadWas = dk;
+  const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0, m = Math.hypot(ax, ay); if (m < 0.35) stickFar = false; else { INPUT = 'pad'; if (m > 0.8) stickFar = true; aimDir(ax, ay, stickFar); }
+  const press = b(0) || b(1) || b(9); if (press && !padWas) { INPUT = 'pad'; go(); } padWas = press; }
+addEventListener('keydown', (e) => { if (e.metaKey || e.ctrlKey || e.altKey) return; const k = e.key.toLowerCase(), v = D8[e.code.toLowerCase()] || D8[k];
+  if (v) { e.preventDefault(); if (!e.repeat) { INPUT = 'key'; dirHop(v[0], v[1]); } return; }
+  if (k === ' ' || k === 'enter') { e.preventDefault(); if (!e.repeat) { INPUT = 'key'; go(); } return; }
+  if (k === 'escape' && CREDITS) CREDITS = false; else if (k === 'c' && !e.repeat && CREDITS) CREDITS = false; else if (k === 'tab' && (CREDITS || creditsShown())) { e.preventDefault(); CREDITS = !CREDITS; } });
+addEventListener('wheel', (e) => e.preventDefault(), { passive: false }); addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('pointerdown', (e) => { e.preventDefault(); INPUT = e.pointerType === 'mouse' ? 'mouse' : 'touch'; window.focus(); down(e.clientX, e.clientY); });
+addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && !drag && G && !CREDITS) { INPUT = 'mouse'; G.aim = hoverTarget(tileAt(e.clientX, e.clientY)); } move(e.clientX, e.clientY); });
 addEventListener('pointerup', (e) => { e.preventDefault(); move(e.clientX, e.clientY); up(); }); addEventListener('pointercancel', () => { drag = null; G && (G.aim = null); });
 // ---------- update
 const FX = [];
@@ -373,7 +404,7 @@ function pixelate(tileR) { const blk = Math.max(2, Math.round(tileR * 0.067)) * 
 let last = performance.now();
 function frame(now) { try { frameBody(now); } catch (err) { console.error(err); window.__lastErr = String(err && err.stack || err); cx.globalAlpha = 1; ZOOM = 1; } requestAnimationFrame(frame); } /* one bad frame never stops the game */
 function frameBody(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now; if (CREDITS) { drawCredits(); return; } update(dt);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; inputTick(dt); if (CREDITS) { drawCredits(); return; } update(dt);
   if (G.breath) G.breath = Math.max(0, G.breath - dt * 3);
   // camera follows her tile
   const want = lerpTile(G.you)[0]; camZ = camZ ? norm(slerpVec(camZ, want, Math.min(1, dt * 6))) : want; BASIS = aimBasis(camZ, BASIS ? BASIS[1] : null);
@@ -473,7 +504,7 @@ function frameBody(now) {
   cx.textAlign = 'right'; cx.font = '500 13px "Helvetica Neue", Helvetica, Arial, sans-serif'; 
   if (G.bannerT > 0 && !G.dead) { cx.globalAlpha = Math.min(1, G.bannerT); cx.fillStyle = COL.ink; cx.textAlign = 'center'; cx.font = '500 13px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('PLANET ' + (G.shown || G.level), W / 2, 84); cx.font = '800 34px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText(G.banner, W / 2, 120); cx.globalAlpha = 1; }
   if (creditsShown()) { cx.fillStyle = COL.dim; cx.textAlign = 'center'; cx.font = '500 12px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('credits', W / 2, H - 18); }
-  { const hint = G.dead ? '' : !TAUGHT.hop ? 'tap or swipe to hop' : (!TAUGHT.lick && G.fuel >= 0.25 && G.enemies.length) ? 'tap a red frog to lick it' : (!TAUGHT.star && G.level === 1 && G.t > 4) ? 'get the stars' : '';
+  { const hint = G.dead ? '' : !TAUGHT.hop ? (INPUT === 'key' ? 'Q W E  A D  Z X C  or the number pad to hop' : INPUT === 'pad' ? 'd-pad to hop  \u00b7  or stick to point, A to hop' : INPUT === 'mouse' ? 'click a tile to hop  \u00b7  or Q W E  A D  Z X C' : 'tap or swipe to hop') : (!TAUGHT.lick && G.fuel >= 0.25 && G.enemies.length) ? 'tap a red frog to lick it' : (!TAUGHT.star && G.level === 1 && G.t > 4) ? 'get the stars' : '';
     if (hint) { cx.fillStyle = COL.ink; cx.textAlign = 'center'; cx.font = '700 17px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText(hint, W / 2, H / 2 + 24 + RAD + 44); } }
   if (G.dead && G.deadT > 0.8) { const k = Math.min(1, (G.deadT - 0.8) / 0.12); cx.fillStyle = '#a3261a'; /* ONE death screen for every death (Ivy, Dec 20: "It should be the same death screen not say slash in blue. Consistency!") */ /* red bars (Ivy, Dec 20: "The lines read as a glitch. Make them red") */ for (let b = 0; b < 3; b++) cx.fillRect(0, H * (0.33 + b * 0.12), W * k, 20);
     cx.fillStyle = COL.bg; cx.textAlign = 'center'; cx.font = '800 18px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('dead', W / 2, H * 0.45 + 15); cx.font = '500 13px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('tap to try this planet again', W / 2, H * 0.57 + 15); }
