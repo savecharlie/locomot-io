@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<!-- SPINHEX: THE BALL. Ivy, Dec 20 2026: "I realized we could make the levels for the hexhop game 3d balls. Like a soccer ball."
+A sphere can't be all hexagons: every hex ball has exactly 12 pentagons, and on those your arrow sweeps only FIVE ways. Levels are bigger balls
+(42, 92, 162, 252 tiles); the camera keeps you facing front and the ball turns under you; no edges, hunters come round from behind.
+Geometry (Iris): subdivide an icosahedron at frequency f and take its dual (each vertex of the geodesic sphere becomes a tile; its polygon is the
+centroids of the triangles around it) = Goldberg sphere GP(f,0). Hex-sphere games seen (minesweeper globes, a Goldberg-planet survival game); no
+spinner game. Same look (the Graphic Score, palette A), same sounds, same rules as index.html: guards on the tick, hunters with intent + reaction,
+hold to flame two tiles "straight" ahead, fuel from stars. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Frog Planet</title>
+<style>html,body{margin:0;height:100%;background:#f2ebdd;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="c"></canvas>
+<script>
+const cv = document.getElementById('c'), cx = cv.getContext('2d');
+// THE POND (Ivy, Dec 20: "The skin is boring. It wants to be frogs" ... "make it so there's water and lilypads and jumping goes two spaces")
+const COL = { bg: '#f2ebdd', water: '#6f9fc0', water2: '#7aa8c7', pad: '#8fbf6a', pad2: '#98c673', wall: '#141414', you: '#e2452b', frog: '#3f7a35', frogLight: '#a7cf7d', enemy: '#3e5c76', star: '#d9a23b', ink: '#141414', dim: '#7d7466' };
+// ---------- vectors
+const V = (x, y, z) => [x, y, z], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len = (a) => Math.hypot(a[0], a[1], a[2]), norm = (a) => mul(a, 1 / len(a));
+// ---------- Goldberg sphere GP(f,0): geodesic icosphere at frequency f, then its dual
+function goldberg(f) {
+  const t = (1 + Math.sqrt(5)) / 2, P = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map(norm);
+  const F = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+  const verts = [], vmap = new Map(), tris = [];
+  const vid = (p) => { const k = p.map((x) => Math.round(x * 1e5)).join(','); if (vmap.has(k)) return vmap.get(k); vmap.set(k, verts.length); verts.push(p); return verts.length - 1; };
+  for (const [a, b, c] of F) { const A = P[a], B = P[b], C = P[c], g = [];
+    for (let i = 0; i <= f; i++) { g.push([]); for (let j = 0; j <= f - i; j++) { const p = add(add(mul(A, (f - i - j) / f), mul(B, i / f)), mul(C, j / f)); g[i].push(vid(norm(p))); } }
+    for (let i = 0; i < f; i++) for (let j = 0; j < f - i; j++) { tris.push([g[i][j], g[i + 1][j], g[i][j + 1]]); if (j < f - i - 1) tris.push([g[i + 1][j], g[i + 1][j + 1], g[i][j + 1]]); } }
+  // each vertex = a tile; its corners = centroids of its triangles, ordered round it; neighbours = the vertices it shares an edge with, same order
+  const around = verts.map(() => []); tris.forEach((tr, k) => tr.forEach((v) => around[v].push(k)));
+  const cent = tris.map((tr) => norm(add(add(verts[tr[0]], verts[tr[1]]), verts[tr[2]])));
+  const tiles = verts.map((c, i) => {
+    const up = Math.abs(c[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], e1 = norm(cross(up, c)), e2 = cross(c, e1);
+    const ang = (p) => { const d = sub(p, c); return Math.atan2(dot(d, e2), dot(d, e1)); };
+    const corners = around[i].slice().sort((a, b) => ang(cent[a]) - ang(cent[b])).map((k) => cent[k]);
+    const nb = new Set(); for (const k of around[i]) for (const v of tris[k]) if (v !== i) nb.add(v);
+    const nbs = [...nb].sort((a, b) => ang(verts[a]) - ang(verts[b]));
+    return { c, corners, nbs, e1, e2 };
+  });
+  // THE RING (Ivy, Dec 20: "it should scan the spaces in between so you can just there too and you can jump to close spaces too but spinning thru all the choices")
+  tiles.forEach((t, i) => { const d1 = t.nbs, d2 = new Set(); for (const j of d1) for (const k of tiles[j].nbs) if (k !== i && !d1.includes(k)) d2.add(k);
+    const ang = (j) => { const d = sub(tiles[j].c, t.c); return Math.atan2(dot(d, t.e2), dot(d, t.e1)); };
+    t.ring = [...d1, ...d2].map((j) => ({ j, a: ang(j), far: !d1.includes(j) })).sort((p, q) => (p.a - q.a) || (p.far - q.far)); });
+  return tiles;
+}
+// ---------- game
+let W = 0, H = 0, DPR = 1, RAD = 200, G = null, best = +(localStorage.spinballBest || 0), T = null;
+const FREQ = [2, 3, 4, 5, 6];
+/* DISCRETE LEVELS (Ivy, Dec 20: "They'd feel better as discreet levels where you're challenged with the new world"): each planet is one named
+   world with ONE new challenge; a short held title before it starts; dying retries THAT planet; the furthest planet is remembered.
+   f = ball size (2..6 -> 42, 92, 162, 252, 362 tiles), land = share of green, beat = seconds per guard step, slen = snake length. */
+const LEVELS = [
+  { name: 'Home',            f: 2, land: 0.70, guards: 0, hunters: 0, boomers: 0, snakes: 0, beat: 1.00 },
+  { name: 'Red Frogs',       f: 2, land: 0.65, guards: 2, hunters: 0, boomers: 0, snakes: 0, beat: 0.95 },
+  { name: 'The Snake',       f: 3, land: 0.60, guards: 0, hunters: 0, boomers: 0, snakes: 1, slen: 6, beat: 0.95 },
+  { name: 'Kamikaze',        f: 3, land: 0.60, guards: 0, hunters: 0, boomers: 2, snakes: 0, beat: 0.95 },
+  { name: 'Hunters',         f: 3, land: 0.60, guards: 0, hunters: 2, boomers: 0, snakes: 0, beat: 0.95 },
+  { name: 'Islands',         f: 4, land: 0.36, guards: 2, hunters: 1, boomers: 0, snakes: 0, beat: 0.90 }, /* mostly water: you and the red frogs hop between islands */
+  { name: 'Two Snakes',      f: 4, land: 0.55, guards: 2, hunters: 0, boomers: 0, snakes: 2, slen: 7, beat: 0.90 },
+  { name: 'Minefield',       f: 4, land: 0.60, guards: 2, hunters: 0, boomers: 4, snakes: 0, beat: 0.85 },
+  { name: 'The Pack',        f: 5, land: 0.55, guards: 0, hunters: 3, boomers: 0, snakes: 0, beat: 0.85 }, /* three planners are plenty (four + a snake: 15 of 20 bot deaths) */
+  { name: 'Frog Planet',     f: 5, land: 0.50, guards: 3, hunters: 2, boomers: 2, snakes: 2, slen: 9, beat: 0.80 } ];
+const levelDef = (n) => LEVELS[n - 1] || { name: 'Deep Space ' + (n - LEVELS.length), f: 6, land: 0.5, guards: Math.min(8, 3 + Math.floor((n - 10) / 2)), hunters: Math.min(5, 2 + Math.floor((n - 10) / 3)), boomers: Math.min(4, 2 + Math.floor((n - 10) / 4)), snakes: 2, slen: 10, beat: Math.max(0.6, 0.8 - (n - 10) * 0.02) };
+/* LINKS (Ivy, Dec 20: "Reset it so my mom can try the sneks"): ?planet=3 starts a GUEST run at that planet (her own saved progress is left alone);
+   ?reset starts from planet 1 and forgets the saved progress. */
+const QS = new URLSearchParams(location.search), GUEST = QS.has('planet'); if (QS.has('reset')) localStorage.removeItem('frogPlanet');
+let CUR = Math.max(1, GUEST ? (+QS.get('planet') || 1) : +(localStorage.frogPlanet || 1));
+function newGame() { G = { level: CUR, score: 0, dead: false, t: 0, clock: 0, fuel: 0, rot: null }; newLevel(); }
+const deg = (i) => T[i].nbs.length;
+// Ivy, Dec 20: "Shouldn't cycle thru non options" -> the sweep holds only green tiles (the full ring only if none are green)
+const OPT = (i) => { const g = T[i].ring.filter((r) => G.pads.has(r.j)); return g.length ? g : T[i].ring; };
+/* RED FROGS HOP LIKE HER (Ivy, Dec 20: "Some frogs just sit there"): measured, ~1 in 12 spawned cut off on green and ~1 in 10 had one green
+   neighbour, and walking one tile on a half-water ball left most ticks with nowhere to go. Now every red frog moves to a green tile within two. */
+const FOPT = (e) => OPT(e.i).filter((o) => G.pads.has(o.j)).map((o) => o.j);
+/* guards step to a touching green tile when there is one (a readable marker, six-ish choices), hopping two only when none is green */
+const GOPT = (e) => { const near = T[e.i].nbs.filter((j) => G.pads.has(j)); return near.length && (G.isle.get(e.i) || 0) >= 5 ? near : FOPT(e); }; /* on an island under 5 tiles a frog hops off across the water (Ivy, Dec 20: "Islands need to avoid a frog hoping back and forth on a tiny item") */
+const HUNT = { warn: 0.7, every: 1.6 }; /* bot, 20 runs: 0.5/1.0 = 8 and 17 hunter deaths on planets 5 and 9; 0.7/1.6 = 2 and 15; 0.8/2.2 = 3 and 10 */ window.__HUNT = HUNT;
+const fnext = (e) => { if (e.kind === 'hunter') return e.plan ?? e.i; let o = e.kind === 'guard' || (e.kind === 'hunter' && !e.useHop) ? GOPT(e) : FOPT(e); if (e.kind === 'guard' && o.length > 1) o = o.filter((j) => j !== e.from); /* a guard doesn't turn straight back when it has another way */ const n = o.length; if (!n) return e.i; const k = e.a * n / 6; return o[Math.floor(((k % n) + n) % n)]; };
+const fmove = (e, j) => { e.from = e.i; e.i = j; e.hop = 1; };
+function jumpDist(from) { const D = new Map([[from, 0]]), Q = [from]; for (let k = 0; k < Q.length; k++) { const u = Q[k]; for (const r of T[u].ring) if (G.pads.has(r.j) && !D.has(r.j)) { D.set(r.j, D.get(u) + 1); Q.push(r.j); } } return D; }
+/* SURVIVAL (Ivy, Dec 20: "It should try to survive"): danger = snake sections, the tiles round a snake head, a kamikaze's blast zone.
+   A frog never steps into danger, and a frog that can't do its job for 1.5 s hops to the safest green tile in reach. */
+function dangerSet() { const D = new Set(); for (const sn of G.snakes || []) { sn.segs.forEach((t) => D.add(t)); T[sn.segs[0]].nbs.forEach((t) => D.add(t)); }
+  for (const e of G.enemies) if (e.kind === 'boomer' && e.lock != null) { D.add(e.lock); T[e.lock].nbs.forEach((t) => D.add(t)); } return D; }
+function safeMove(e, D) { const heads = (G.snakes || []).map((sn) => sn.segs[0]); const opts = FOPT(e).filter((j) => !D.has(j) && !G.enemies.some((o) => o !== e && o.i === j));
+  if (!opts.length) return null; if (!heads.length) return opts[(Math.random() * opts.length) | 0];
+  const far = (j) => Math.min(...heads.map((h) => len(sub(T[h].c, T[j].c)))); return opts.sort((a, b) => far(b) - far(a))[0]; }
+const ringIx = (o) => { const n = OPT(o.i).length; return Math.floor(((o.a % n) + n) % n); };      // the player sweeps the ring
+const dirOf = (o) => ((Math.floor(((o.a % deg(o.i)) + deg(o.i)) % deg(o.i))) % deg(o.i));
+function newLevel() {
+  /* GENTLER CLIMB (Ivy, Dec 20, her mom: "it escalates too quickly between planets"): the ball grows every SECOND planet, one new frog type per planet */
+  const DEF = levelDef(G.level); T = goldberg(DEF.f); const N = T.length;
+  G.walls = new Set(); G.stars = []; G.enemies = []; G.flameTiles = [];
+  const start = 0; G.you = { i: start, a: Math.random() * 6, spd: 2.6, hop: 0, from: null, bump: 0 };
+  const dist = bfs(start, () => false);
+  // lily pads on ~55% of the ball, never under her or next to her start; the rest is water (no walls on the pond)
+  G.pads = new Set([start]); for (let i = 0; i < N; i++) if ((dist.get(i) ?? 0) <= 1 || Math.random() < DEF.land) G.pads.add(i);
+  G.isle = new Map(); for (const i0 of G.pads) { if (G.isle.has(i0)) continue; const comp = [i0], seen = new Set([i0]); for (let k = 0; k < comp.length; k++) for (const j of T[comp[k]].nbs) if (G.pads.has(j) && !seen.has(j)) { seen.add(j); comp.push(j); } for (const c of comp) G.isle.set(c, comp.length); } /* size of each walkable island */
+  const reach = jumpReach(start); const free = () => { for (let k = 0; k < 800; k++) { const i = Math.random() * N | 0; if (!G.pads.has(i) || !reach.has(i) || (dist.get(i) ?? 0) < 3 || G.stars.some((s) => s.i === i) || G.enemies.some((e) => e.i === i)) continue; return i; } return N - 1; };
+  for (let k = 0; k < 3; k++) G.stars.push({ i: free(), got: false });
+  // TEACH BY PLAYING (Ivy, Dec 20: "I think the game is only not confusing is because I made it"): ball 1 = hop only, no frogs; ball 2 = one red frog that sits still, to lick; ball 3+ = the game (old ball 2 on)
+  const L = G.level - 1;
+  const n = DEF.guards; for (let k = 0; k < n; k++) G.enemies.push({ kind: 'guard', i: free(), a: Math.random() * 6, spd: (0.9 + Math.random() * 1.6) * (Math.random() < 0.5 ? 1 : -1), hop: 0, from: null });
+  const nh = DEF.hunters;
+  // KAMIKAZE (Ivy, Dec 20: "We need another enemy type. Kakakaze"): chases on the green, locks your tile when within two, a 1.1 s fuse, then
+  // leaps there and blows up that tile and the tiles touching it (you, and any red frogs caught in it). Lick it first, or hop clear.
+  const nk = DEF.boomers; for (let k = 0; k < nk; k++) G.enemies.push({ kind: 'boomer', i: free(), a: 0, spd: 0, hop: 0, from: null, last: 0, lock: null, fuse: 0 });
+  /* SNAKES (Ivy, Dec 20: "We need more chaos. A snake types that has sections that lock to the grid and is 3d like the frog that slithers"):
+     a chain of tiles, head first; slithers one tile every 0.42 s, mostly toward her, over water too; any section touching her = caught; eats red frogs it runs over */
+  /* Ivy, Dec 20: "Sneks are too deadly and swift": slower, less set on her, only the HEAD bites (the body is a wall); knobs in SNK for the bot test */
+  G.snakes = []; const ns = DEF.snakes;
+  for (let k = 0; k < ns; k++) { let s0 = free(); for (let q = 0; q < 30 && (G.isle.get(s0) || 0) < 14; q++) { const c = free(); if ((G.isle.get(c) || 0) > (G.isle.get(s0) || 0)) s0 = c; } /* WATER STOPS SNAKES (Ivy, Dec 20: "Didn't I say that the water should stop the snake?"): they start on a big island and stay on green */
+    /* FULL-LENGTH SNAKES (Ivy, Dec 20: "Snake seems to disappear sometimes it shouldn't": measured, about 1 in 4 was born with 2-5 sections where its
+       island ran out, a head with almost no body): up to 80 tries at laying the whole body on land, keep the longest */
+    const L = DEF.slen || 6; let segs = [s0];
+    for (let tr = 0; tr < 80 && segs.length < L; tr++) { const st = tr === 0 ? s0 : free(); if ((G.isle.get(st) || 0) < L) continue; const cand = [st];
+      while (cand.length < L) { const c = T[cand[cand.length - 1]].nbs.filter((j) => G.pads.has(j) && !cand.includes(j) && (dist.get(j) ?? 9) >= 2 && !G.snakes.some((o) => o.segs.includes(j))); if (!c.length) break; cand.push(c[(Math.random() * c.length) | 0]); }
+      if (cand.length > segs.length) segs = cand; }
+    G.snakes.push({ segs, prev: segs.slice(), last: 0, objs: segs.map(() => ({})), hissT: 0 }); }
+  for (let k = 0; k < nh; k++) { const spd = (2.2 + Math.random() * 1.2) * (Math.random() < 0.5 ? 1 : -1); G.enemies.push({ kind: 'hunter', i: free(), a: Math.random() * 6, spd, hop: 0, from: null, react: Math.min(0.2 + Math.random() * 0.15, 0.7 / Math.abs(spd)), seen: 0, last: 0, n: 0 }); }
+  camZ = null; BASIS = null; G.arriveAt = G.clock; G.shown = G.level; FX.length = 0; drag = null; /* effects and a held drag belong to the OLD ball's tiles (Dec 20: a restart within 0.5 s of dying on a big ball crashed the draw = blank screen) */      // a new ball: the camera starts ON her frog (Dec 20: she began round the back, out of sight, over water)
+  G.tick = 0; G.tickLen = DEF.beat; G.banner = DEF.name; G.bannerT = 2.6; G.intro = 1.3; G.score0 = G.score; CUR = G.level; if (!GUEST) localStorage.frogPlanet = G.level;
+}
+function jumpTo(i, d) { const a = T[i].nbs[d % T[i].nbs.length]; return straight(i, a); }      // two tiles on, straight ahead
+function jumpReach(from) { const S = new Set([from]), Q = [from]; for (let k = 0; k < Q.length; k++) { const u = Q[k]; for (const r of T[u].ring) { const v = r.j; if (G.pads.has(v) && !S.has(v)) { S.add(v); Q.push(v); } } } return S; }
+function bfs(from, blocked) { const D = new Map([[from, 0]]), Q = [from]; for (let k = 0; k < Q.length; k++) { const u = Q[k]; for (const v of T[u].nbs) if (!D.has(v) && !blocked(v)) { D.set(v, D.get(u) + 1); Q.push(v); } } return D; }
+const isWall = (i) => !G.pads.has(i);      // for walkers (guards, hunters) water is a wall
+function step(o) { const j = T[o.i].nbs[dirOf(o)]; if (isWall(j)) return false; o.from = o.i; o.i = j; o.hop = 1; return true; }
+function straight(from, to) {      // the neighbour of `to` that carries on most nearly in the direction from -> to
+  const d = norm(sub(T[to].c, T[from].c)); let best = -1, bd = -2; for (const j of T[to].nbs) { const e = norm(sub(T[j].c, T[to].c)), s = dot(d, e); if (s > bd) { bd = s; best = j; } } return best; }
+function tap() { if (G && G.dead && G.deadT < 0.8) return; /* a tap can't skip the death moment */ if (!G || G.dead) newGame(); }
+function hop(land) {
+  const y = G.you; if (y.hop || G.dead || G.intro > 0) return; if (!SNK.body && (G.snakes || []).some((sn) => sn.segs.slice(1).includes(land))) { y.bump = 1; return; } const R = OPT(y.i), ix = R.findIndex((r) => r.j === land); if (ix < 0 || !G.pads.has(land)) { y.bump = 1; return; }
+  const dir = Math.floor(ix * 6 / R.length); y.from = y.i; y.i = land; y.hop = 1; learn('hop'); noteFor(dir);      // (keeps the arrow's angle across ring sizes) the frog clears the tile between; water at the landing = no jump FX.push({ k: 'stroke', from: y.from, to: y.i, t: 0 });
+  hitCheck(); if (G.dead) return;
+  const s = G.stars.find((s) => !s.got && s.i === y.i); if (s) { s.got = true; learn('star'); G.score += 10 * G.level; play('star');  FX.push({ k: 'burst', at: s.i, t: 0 });
+    if (G.stars.every((s) => s.got)) { G.level++; G.score += 25; play('star', 1.5); G.pendingLevel = G.clock + 0.6; } }
+}
+/* DEATH READS (Ivy, Dec 20: "The glitch isn't clear. Should turn red and evil ribbet" ... "the death glitch"): her frog turns red and swells, an evil ribbit (a real croak played slow and low), and the black bars wait 0.8 s so it is seen */
+const evil = () => { play('caught', 1, 0.5); setTimeout(() => play('evil', 1, 1), 140); }; /* evil.ogg = a real bullfrog slowed, twice, the second lower: her pick from a reel of three (Dec 20: "I like b") */
+function hitCheck() { if (G.enemies.some((e) => e.i === G.you.i) || (G.snakes || []).some((sn) => SNK.body ? sn.segs.includes(G.you.i) : sn.segs[0] === G.you.i)) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } } }
+// ---------- sound (real recordings, sfx/, credits in sfx/SOURCES.md)
+let AC = null; const BUF = {}, PENTA = [0, 2, 4, 7, 9, 12];
+function audio() { if (AC) return; try { AC = new AudioContext(); for (const k of ['splash', 'shake_a', 'shake_b', 'shake_c', 'evil', 'hiss', 'boom', 'fuse', 'gulp', 'note', 'tick', 'star', 'caught', 'tabla_na', 'tabla_tin', 'tabla_ge', 'tabla_ke', 'tabla_dha', 'hunter_dum', 'hunter_tek', 'hunter_ka'])
+  fetch('sfx/' + k + '.ogg').then((r) => r.ok ? r.arrayBuffer() : null).then((b) => b && AC.decodeAudioData(b)).then((d) => { if (d) BUF[k] = d; }).catch(() => {}); } catch (e) {} }
+function play(k, rate = 1, gain = 1) { if (!AC || !BUF[k]) return; const s = AC.createBufferSource(), g = AC.createGain(); s.buffer = BUF[k]; s.playbackRate.value = rate; g.gain.value = gain; s.connect(g).connect(AC.destination); s.start(); }
+const noteFor = (dir, gain = 0.9) => play('note', Math.pow(2, PENTA[dir % 6] / 12), gain);
+let LOOP = null, LOOPG = null; function startLoop() { if (!AC || !BUF.fire_loop || LOOP) return; const s = AC.createBufferSource(), g = AC.createGain(), t = AC.currentTime + 0.23;
+  s.buffer = BUF.fire_loop; s.loop = true; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.8, t + 0.12); s.connect(g).connect(AC.destination); s.start(t); LOOP = s; LOOPG = g; }
+function stopLoop() { if (LOOP) { const t = AC.currentTime; try { LOOPG.gain.cancelScheduledValues(t); LOOPG.gain.setValueAtTime(LOOPG.gain.value, t); LOOPG.gain.linearRampToValueAtTime(0, t + 0.03); LOOP.stop(t + 0.05); } catch (e) {} LOOP = null; } }
+const STROKES = ['tabla_na', 'tabla_tin', 'tabla_ke', 'tabla_dha'];
+function beat(steppers, n) { if (!(BUF.tabla_na && BUF.tabla_ge)) { play('tick', 1, 0.5); return; } if (n % 4 === 0) play('tabla_ge', 1, 0.9); steppers.slice(0, 2).forEach((i, k) => setTimeout(() => play(STROKES[i % 4], 1, 0.75), k * 70)); }
+// ---------- input: tap = move, hold = flame
+const HOLD_S = 0.2; const TAUGHT = JSON.parse(localStorage.spinballTaught || '{}'); const learn = (k) => { if (!TAUGHT[k]) { TAUGHT[k] = 1; localStorage.spinballTaught = JSON.stringify(TAUGHT); } };      // each hint shows until done once, then retires for good
+let press = null;
+// Ivy, Dec 20: "You press and hold to start turning thru the options and hop when you let go"; "the fire is a tongue now" -> a quick tap flicks it
+const TAP_S = 0.18;
+// SWIPE (Ivy, Dec 20: "The controls are weird. We should just let them swipe where they want to go"): the drag's end, measured from her frog, picks the
+// nearest green tile in reach (short swipe = near, long = far), lit while dragging; a tap on a red frog in reach = the tongue.
+let drag = null; const SWIPE_PX = 26;      // a tap that wobbles a little is still a tap
+function aimFor(dx, dy) { const y = G.you, [px, py] = scr(T[y.i].c), k = 1.4, qx = px + dx * k, qy = py + dy * k; let best = null, bd = 1e9;
+  for (const r of OPT(y.i)) { if (!G.pads.has(r.j)) continue; const [x, yy, z] = scr(T[r.j].c); if (z < 0.02) continue; const d = Math.hypot(x - qx, yy - qy); if (d < bd) { bd = d; best = r.j; } } return best; }
+function tileAt(px, py) { let best = -1, bd = 1e9; for (let i = 0; i < T.length; i++) { const [x, y, z] = scr(T[i].c); if (z < 0.05) continue; const d = Math.hypot(x - px, y - py); if (d < bd) { bd = d; best = i; } } return best; }
+/* CREDITS (Ivy, Dec 20: "Show the credits!"): a small word at the bottom on Home and on the death screen; a tap opens the page, any tap closes it; the game holds still meanwhile */
+let CREDITS = false; const creditsShown = () => G && (G.level === 1 || (G.dead && G.deadT > 0.8)), onCredits = (px, py) => creditsShown() && Math.abs(px - W / 2) < 60 && py > H - 44;
+const CREDIT_LINES = [['FROG PLANET', 1], ['a game from Ivy and Iris', 0], ['', 0],
+  ['THE FROG', 2], ['\u201cFrog Jump\u201d by Rukh3D  \u00b7  CC BY 4.0', 0], ['sketchfab.com/rukh3d', 0], ['rendered from 72 angles into pixel sprites, recoloured', 0], ['', 0],
+  ['SOUNDS  \u00b7  real recordings from freesound.org', 2],
+  ['kalimba: ttptp', 0], ['star: cabled_mess', 0], ['tabla: mmiron', 0], ['doumbek, woodblock: hollandm', 0], ['maraca: Sadiquecat', 0], ['shekere: jonopodmore', 0],
+  ['snake: schreibsel', 0], ['bullfrog: Jixolros', 0], ['gulp: OwlStorm', 0], ['firecracker: j1987', 0], ['match: squareal', 0], ['splash: nilbul', 0],
+  ['bonk: designerschoice (Nicholas Judy)  \u00b7  CC BY 4.0', 0], ['all others CC0', 0], ['', 0], ['tap to go back', 3]];
+function drawCredits() { cx.fillStyle = COL.bg; cx.fillRect(0, 0, W, H); cx.textAlign = 'center'; let yy = Math.max(46, H / 2 - 290);
+  for (const [t, k] of CREDIT_LINES) { cx.fillStyle = k === 3 ? COL.dim : COL.ink; cx.font = (k === 1 ? '800 30px' : k === 2 ? '700 13px' : '500 14px') + ' "Helvetica Neue", Helvetica, Arial, sans-serif'; yy += k === 1 ? 34 : t ? 22 : 12; if (t) cx.fillText(t, W / 2, yy); } }
+function down(px, py) { audio(); if (AC && AC.state !== 'running') AC.resume(); if (CREDITS) { CREDITS = false; return; } if (onCredits(px, py)) { CREDITS = true; return; } if (!G || G.dead) { tap(); return; } drag = { x0: px, y0: py, x: px, y: py, tile: tileAt(px, py) }; /* the tile under her finger WHEN IT TOUCHES (the ball may still be turning) */ G.aim = null; }
+function move(px, py) { if (!drag) return; drag.x = px; drag.y = py; const dx = px - drag.x0, dy = py - drag.y0; G.aim = Math.hypot(dx, dy) > SWIPE_PX ? aimFor(dx, dy) : null; }
+function up() { if (!drag) return; const d = drag, dx = d.x - d.x0, dy = d.y - d.y0; drag = null; const aim = G.aim; G.aim = null; if (G.dead) return;
+  if (Math.hypot(dx, dy) > SWIPE_PX) { if (aim != null) hop(aim); return; }
+  // a tap: on a red frog in reach = lick it; on a green tile in reach = hop there (Ivy, Dec 20: "should be able to just tap where I want to go as well")
+  // Ivy, Dec 20: "Tapping a space works inconsistently": the tile is fixed at touch time, a tap mid-hop waits for the landing, and a far green tile = hop toward it
+  if (G.you.hop > 0) { G.queued = d.tile; return; } actTap(d.tile); }
+/* INTO THE WATER (Ivy, Dec 20: "I should have the agency to jump into the water. Animate the frog disappearing into it from all views"):
+   she hops onto the water tile, then sinks (frog_sink.png: the sitting frog going under in 6 steps, baked at the same 72 views), a splash and
+   rings; the try is over. */
+function dive(t) { const y = G.you; if (y.hop || G.dead || G.intro > 0) return; y.from = y.i; y.i = t; y.hop = 1; y.fwd3 = sub(T[t].c, T[y.from].c); }
+function actTap(t) {
+  if (t == null || t < 0 || G.dead) return; const y = G.you, r = T[y.i].ring.find((r) => r.j === t);
+  if (G.enemies.some((e) => e.i === t)) return; /* no tongue any more (Dec 20: "Since we made movement free, the tongue may not be needed") */
+  if (!G.pads.has(t) && !G.enemies.some((e) => e.i === t)) { if (r) dive(t); return; } /* a TAP on water in reach = jump in (swipes still pick green only) */
+  if (OPT(y.i).some((o) => o.j === t)) { hop(t); return; }
+  const here = len(sub(T[y.i].c, T[t].c)), best = OPT(y.i).filter((o) => G.pads.has(o.j)).sort((a, b) => len(sub(T[a.j].c, T[t].c)) - len(sub(T[b.j].c, T[t].c)))[0];
+  if (best && len(sub(T[best.j].c, T[t].c)) < here) hop(best.j); }
+function tongue(r) {      // lashes along the arrow: a near choice -> it and straight on; a far one -> the tile between and it. Over water too. Eats the first frog it touches.
+  const y = G.you; if (y.hop) return; const fed = G.fuel >= 0.25; let path;
+  if (!r.far) path = [r.j]; else { const mid = T[y.i].nbs.filter((m) => T[m].nbs.includes(r.j)).sort((p, q) => len(sub(T[p].c, T[r.j].c)) - len(sub(T[q].c, T[r.j].c)))[0]; path = [mid, r.j]; }
+  if (!fed) path = path.slice(0, 1); else G.fuel -= 0.25;
+  let hit = null, reach = path.length; for (let k = 0; k < path.length && !hit; k++) { const e = G.enemies.find((e) => e.i === path[k]); if (e && fed) { hit = e; reach = k + 1; } }
+  G.tongue = { path: path.slice(0, reach), t: 0, fed, hit: !!hit }; play('tongue', 1, 0.9);
+  if (hit) { learn('lick'); G.enemies.splice(G.enemies.indexOf(hit), 1); G.score += (hit.kind === 'hunter' ? 15 : 5) * G.level; setTimeout(() => play('gulp', 1, 1.8), 120); FX.push({ k: 'burst', at: hit.i, t: 0, fire: true }); } }
+addEventListener('pointerdown', (e) => { e.preventDefault(); down(e.clientX, e.clientY); }); addEventListener('pointermove', (e) => move(e.clientX, e.clientY));
+addEventListener('pointerup', (e) => { e.preventDefault(); move(e.clientX, e.clientY); up(); }); addEventListener('pointercancel', () => { drag = null; G && (G.aim = null); });
+// ---------- update
+const FX = [];
+function update(dt) {
+  if (!G) newGame(); G.clock += dt; if (G.pendingLevel && G.clock >= G.pendingLevel) { G.pendingLevel = 0; if (!G.dead) { newLevel(); G.rot = null; } }
+  /* ANIMATIONS PLAY OUT (Ivy, Dec 20: "Animations should play out. A red frog should jump on you for instance"): after a catch the rules stop but
+     motion doesn't: hops finish, the snake's slide finishes (it runs on G.t), flashes keep going */
+  if (G.dead) { G.t += dt; const y0 = G.you; y0.hop = Math.max(0, y0.hop - dt * 4.5); if (G.splash != null) G.splash += dt; for (const e of G.enemies) e.hop = Math.max(0, e.hop - dt * 3.2); /* the fatal jump a little slower, to be seen */
+    if (!(y0.hop > 0 || G.enemies.some((e) => e.i === y0.i && e.hop > 0))) G.deadT += dt; /* she turns red when it LANDS */ return; }
+  if (G.intro > 0) { G.intro -= dt; if (G.bannerT > 0) G.bannerT -= dt; return; } /* the world holds still under its title */
+  G.t += dt; const y = G.you; y.hop = Math.max(0, y.hop - dt * 4.5); if (!y.hop && !G.pads.has(y.i)) { G.dead = true; G.deadT = 0; G.splash = 0; G.queued = null; play('splash', 1, 0.9); setTimeout(() => play('evil', 1, 1), 450); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } return; }
+  if (!y.hop && G.queued != null) { const q = G.queued; G.queued = null; actTap(q); } y.bump = Math.max(0, y.bump - dt * 5);
+  for (const e of G.enemies) { e.a += dt * e.spd; e.hop = Math.max(0, e.hop - dt * 6); }
+  const FLD = bfs(y.i, isWall), hd = (i) => FLD.get(i) ?? 99;
+  const JD = jumpDist(y.i), jd = (i) => JD.get(i) ?? 99;
+  const DANGER = dangerSet();
+  /* THE PACK PLANS (Ivy, Dec 20: "Hunters aren't very smart"; bot: 1 hunter catch in 40 runs). Roles by order: 0 chaser -> her tile; 1 ambusher -> the
+     star nearest her; 2 cutter -> the tile in her reach farthest from where she just came from; 3+ flanker -> the tile in her reach farthest from the
+     chaser. Any hunter that can reach her tile in one move goes for her. A hunter picks its next tile (walk or two-tile hop over water) nearest its
+     goal, SHOWS it (red outline) for HUNT.warn s, then goes; at most one move per HUNT.every s; never into danger or onto another's tile. */
+  { const hs = G.enemies.filter((e) => e.kind === 'hunter'), JDm = new Map(), jdTo = (g) => { if (!JDm.has(g)) JDm.set(g, jumpDist(g)); return JDm.get(g); };
+    const reachY = OPT(y.i).filter((o) => G.pads.has(o.j)).map((o) => o.j), far = (from) => reachY.slice().sort((a, b) => len(sub(T[b].c, T[from].c)) - len(sub(T[a].c, T[from].c)))[0] ?? y.i;
+    const star = G.stars.filter((s0) => !s0.got).sort((a, b) => (JD.get(a.i) ?? 99) - (JD.get(b.i) ?? 99))[0];
+    /* ON A TIMER (Ivy, Dec 20: "Hunters shouldn't be able to just sit and wait for you to land and then decide to jump. They should have to jump on a
+       timer."): every hunter jumps once per HUNT.every s, always. HUNT.warn s before its jump it LOCKS its tile (shown in red) and cannot re-aim. */
+    hs.forEach((e, k) => { if (e.next == null) e.next = G.t + HUNT.warn + Math.random() * HUNT.every;
+      if (e.plan == null && G.t >= e.next - HUNT.warn && !e.hop) { const opts = [...new Set([...T[e.i].nbs.filter((t) => G.pads.has(t)), ...FOPT(e)])];
+        let goal = k === 0 || !reachY.length ? y.i : k === 1 ? (star ? star.i : y.i) : k === 2 ? far(y.from ?? y.i) : far(hs[0].i);
+        if (opts.includes(y.i) || goal === e.i || !G.pads.has(goal)) goal = y.i;
+        const D = jdTo(goal), ok = (t) => !DANGER.has(t) && !G.enemies.some((o) => o !== e && (o.i === t || o.plan === t));
+        const best = opts.filter(ok).sort((a, b) => (D.get(a) ?? 99) - (D.get(b) ?? 99) || Math.random() - 0.5)[0];
+        if (best != null) { e.plan = best; e.seen = G.t; } else e.next = G.t + HUNT.every; /* boxed in: skip this beat */ }
+      if (e.plan != null && G.t >= e.next) { const t = e.plan; e.plan = null; e.seen = 0; e.next += HUNT.every; if (e.next < G.t) e.next = G.t + HUNT.every;
+        if (!G.enemies.some((o) => o !== e && o.i === t) && !(G.snakes || []).some((sn) => sn.segs.includes(t))) { fmove(e, t); e.last = G.t; play(['hunter_dum', 'hunter_tek', 'hunter_ka', 'hunter_tek'][e.n++ % 4], 1, 0.8); FX.push({ k: 'pulse', at: e.i, t: 0 }); } } });
+    hitCheck(); if (G.dead) return; }
+  for (const e of G.enemies) { if (e.kind !== 'boomer') continue; /* Ivy, Dec 20: "needs to flash faster as it's closer and give you more time" */
+    const wd = hd(e.i), rate = e.lock != null ? 3 + 12 * (1 - e.fuse / FUSE) : (wd >= 7 ? 0.8 : 1 + (7 - wd) * 0.7); e.ph = ((e.ph || 0) + dt * rate) % 1; }
+  for (const e of [...G.enemies]) { if (e.kind !== 'boomer' || !G.enemies.includes(e)) continue;
+    if (e.lock == null) {
+      const near = bfs(e.i, () => false); if ((near.get(y.i) ?? 9) <= 2 && !e.hop) { e.lock = y.i; e.fuse = FUSE; play('fuse', 1, 0.7); continue; }
+      if (G.t - e.last > 1.1 && !e.hop) { const j = FOPT(e).filter((j) => jd(j) < jd(e.i) && !G.enemies.some((o) => o.i === j)).sort((a, b) => jd(a) - jd(b))[0];
+        if (j != null) { e.from = e.i; e.i = j; e.hop = 1; e.last = G.t; play('hunter_ka', 1.3, 0.6); } }
+    } else { e.fuse -= dt; if (e.fuse <= 0 && !e.leaping) { e.leaping = true; e.from = e.i; e.i = e.lock; e.hop = 1; } /* a visible leap onto the target, then the blast (Dec 20: it used to vanish into the explosion) */
+      if (e.leaping && e.hop <= 0.1) {
+      const blast = [e.lock, ...T[e.lock].nbs]; play('boom', 1, 1);
+      for (const b of blast) FX.push({ k: 'burst', at: b, t: 0, fire: true }); G.enemies.splice(G.enemies.indexOf(e), 1);
+      for (const o of [...G.enemies]) if (blast.includes(o.i)) { G.enemies.splice(G.enemies.indexOf(o), 1); G.score += 5 * G.level; }
+      if (blast.includes(y.i)) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } return; } } } }
+  { const PD = bfs(y.i, () => false);
+    for (const sn of G.snakes || []) { if (G.t - sn.last < SNK.step) continue; sn.last = G.t; const h = sn.segs[0];
+      const crossing = sn.cross > 0; if (crossing) sn.cross--; /* a snake that was wedged may slide over its own body for a few moves */
+      const opts = T[h].nbs.filter((j) => G.pads.has(j) && (crossing ? j !== sn.segs[1] : !sn.segs.slice(0, -1).includes(j)) && !(G.snakes || []).some((o) => o !== sn && o.segs.includes(j)));
+      /* a dead end at the water: it BACKS OUT tail-first for a few steps; the head stays the head (Ivy, Dec 20: "Tails shouldn't be able to become heads and bite") */
+      /* it backs out until its head has somewhere NEW to go (3 steps sent it straight back down the same strip: 24 of 60 looped); fully wedged
+         (head and tail both blocked) = the head may cross its own body to get out. The head stays the head throughout. */
+      const others = (j) => (G.snakes || []).some((o) => o !== sn && o.segs.includes(j));
+      if (!opts.length && !sn.back) sn.back = 16;
+      if (sn.back) { sn.back--; const tl = sn.segs[sn.segs.length - 1], bo = T[tl].nbs.filter((j) => G.pads.has(j) && !sn.segs.includes(j) && j !== y.i && !others(j));
+        if (bo.length) { sn.prev = sn.segs.slice(); sn.segs = [...sn.segs.slice(1), bo[(Math.random() * bo.length) | 0]]; snakeNote(sn, PD.get(sn.segs[0]) ?? 20, true);
+          if (T[sn.segs[0]].nbs.some((j) => G.pads.has(j) && !sn.segs.includes(j) && !others(j) && !(sn.mem || []).includes(j))) sn.back = 0; }
+        else { /* WEDGED (Ivy, Dec 20: "Saw a stuck snake"; 4 of 84 rocked between two tiles: the old escape picked any tile, which was the dead-end tip again).
+                  Now: it may cross its own body for len+2 moves, the head goes to the tile it has been on LEAST recently; if the head can't move at all, the tail crosses the body. */
+          sn.back = 0; sn.cross = sn.segs.length + 2; sn.mem = sn.mem || []; const ageW = (j) => { const k = sn.mem.lastIndexOf(j); return k < 0 ? 99 : sn.mem.length - k; };
+          const w = T[h].nbs.filter((j) => G.pads.has(j) && j !== sn.segs[1] && j !== y.i && !others(j)).sort((a, b) => ageW(b) - ageW(a) || Math.random() - 0.5);
+          if (w.length) { const nx = w[0]; sn.prev = sn.segs.slice(); sn.segs = [nx, ...sn.segs.slice(0, -1)]; sn.mem.push(nx); if (sn.mem.length > 16) sn.mem.shift(); snakeNote(sn, PD.get(nx) ?? 20, false); }
+          else { const nT = sn.segs.length, b2 = T[tl].nbs.filter((j) => G.pads.has(j) && j !== sn.segs[nT - 2] && j !== y.i && !others(j)); if (b2.length) { sn.prev = sn.segs.slice(); sn.segs = [...sn.segs.slice(1), b2[(Math.random() * b2.length) | 0]]; snakeNote(sn, PD.get(sn.segs[0]) ?? 20, true); }
+            else if (sn.segs.length > 1 && sn.segs[1] !== y.i) { const nx = sn.segs[1]; sn.prev = sn.segs.slice(); sn.segs = [nx, ...sn.segs.slice(0, -1)]; snakeNote(sn, PD.get(nx) ?? 20, false); } /* both ends in dead ends (it fills a strip): the head doubles back along its own body */ } }
+        continue; } opts.sort((a, b) => (PD.get(a) ?? 99) - (PD.get(b) ?? 99));
+      /* NO LOOPS (Ivy, Dec 20: "look for loops"; measured 17 of 60 snakes kept their head on 4-6 tiles): chase by the LAND route to her, and only when
+         one exists; otherwise roam, always to the tile its head has been on least recently (sn.mem = its last 16 head tiles) */
+      const LD = (G._ld && G._ldAt === y.i) ? G._ld : (G._ldAt = y.i, G._ld = bfs(y.i, (j) => !G.pads.has(j))); sn.mem = sn.mem || [];
+      const age = (j) => { const k = sn.mem.lastIndexOf(j); return k < 0 ? 99 : sn.mem.length - k; }, fresh = opts.slice().sort((a, b) => age(b) - age(a) || Math.random() - 0.5)[0];
+      const chase = LD.has(h) ? opts.slice().sort((a, b) => (LD.get(a) ?? 99) - (LD.get(b) ?? 99))[0] : null;
+      const nx = chase != null && Math.random() < SNK.seek && age(chase) > 3 ? chase : fresh; sn.mem.push(nx); if (sn.mem.length > 16) sn.mem.shift();
+      sn.prev = sn.segs.slice(); sn.segs = [nx, ...sn.segs.slice(0, -1)]; snakeNote(sn, PD.get(nx) ?? 20, false);
+      for (const e of [...G.enemies]) if (e.i === nx) { G.enemies.splice(G.enemies.indexOf(e), 1); play('gulp', 0.8, 1.6); FX.push({ k: 'burst', at: nx, t: 0 }); }
+      if ((PD.get(nx) ?? 99) <= 3 && G.t - sn.hissT > 2.5) { sn.hissT = G.t; play('hiss', 1, 3); }
+      if (SNK.body ? sn.segs.includes(y.i) : sn.segs[0] === y.i) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } return; } } }
+  if (G.tongue) { G.tongue.t += dt; if (G.tongue.t > 0.3) G.tongue = null; }
+  G.tick += dt; if (G.tick >= G.tickLen) { G.tick -= G.tickLen; const taken = new Set(), steppers = []; G.beats = (G.beats || 0) + 1;
+    for (const e of G.enemies) { if (e.kind === 'hunter' || e.kind === 'boomer' || e.sits) continue; let j = fnext(e); if (DANGER.has(j) || DANGER.has(e.i)) j = safeMove(e, DANGER) ?? e.i; if (j !== e.i && !taken.has(j) && !G.enemies.some((o) => o !== e && o.i === j)) { fmove(e, j); taken.add(j); steppers.push(G.enemies.indexOf(e)); FX.push({ k: 'pulse', at: e.i, t: 0 }); } }
+    beat(steppers, G.beats - 1); if ((G.beats - 1) % 4 === 0) G.breath = 1; hitCheck(); }
+  if (G.bannerT > 0) G.bannerT -= dt;
+}
+// ---------- camera: a rotation (as a 3x3 basis) that brings her tile to the front (+z), eased; up kept stable
+let BASIS = null;
+function aimBasis(target, prevUp) { const z = target, upg = prevUp && Math.abs(dot(prevUp, z)) < 0.95 ? prevUp : (Math.abs(z[1]) < 0.9 ? [0, 1, 0] : [0, 0, 1]); const x = norm(cross(upg, z)), yv = cross(z, x); return [x, yv, z]; }
+function slerpVec(a, b, k) { const d = Math.max(-1, Math.min(1, dot(a, b))); if (d > 0.9999) return b; const th = Math.acos(d), s = Math.sin(th); return add(mul(a, Math.sin((1 - k) * th) / s), mul(b, Math.sin(k * th) / s)); }
+function view(p) { return [dot(p, BASIS[0]), dot(p, BASIS[1]), dot(p, BASIS[2])]; }
+let ZOOM = 1, BALL_A = 1; const SLIVER = 0.2;
+function scr(p) { const v = view(p), b = (1 + 0.012 * (G.breath || 0)) * ZOOM; return [W / 2 + v[0] * RAD * b, H / 2 + 24 - v[1] * RAD * b, v[2]]; }
+function resize() { DPR = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; cx.setTransform(DPR, 0, 0, DPR, 0, 0); RAD = Math.min(W, H - 150) * 0.46; }
+addEventListener('resize', resize); resize();
+let camZ = null;
+// ---------- draw
+function tileCenter(i) { return T[i].c; }
+function lerpTile(o) { if (!o.from || o.hop <= 0) return [tileCenter(o.i), 0]; const k = 1 - o.hop; return [norm(add(mul(tileCenter(o.from), 1 - k), mul(tileCenter(o.i), k))), Math.sin(k * Math.PI)]; }
+function poly(i, shrink) { const c = T[i].c; cx.beginPath(); T[i].corners.forEach((p, k) => { const q = norm(add(c, mul(sub(p, c), shrink))), [x, y] = scr(q); k ? cx.lineTo(x, y) : cx.moveTo(x, y); }); cx.closePath(); }
+function arrowTo(i, j, col, sizePx, zf) {      // a solid pointer from tile i's centre toward neighbour j, drawn on screen
+  const [x, y] = scr(T[i].c), [x2, y2] = scr(T[j].c), a = Math.atan2(y2 - y, x2 - x), L = sizePx, c = Math.cos(a), s = Math.sin(a), w = L * 0.26;
+  cx.fillStyle = col; cx.beginPath(); cx.moveTo(x + c * L, y + s * L); cx.lineTo(x + c * L * 0.25 - s * L * 0.55, y + s * L * 0.25 + c * L * 0.55); cx.lineTo(x + c * L * 0.25 - s * w * 0.5, y + s * L * 0.25 + c * w * 0.5);
+  cx.lineTo(x - c * L * 0.7 - s * w * 0.5, y - s * L * 0.7 + c * w * 0.5); cx.lineTo(x - c * L * 0.7 + s * w * 0.5, y - s * L * 0.7 - c * w * 0.5); cx.lineTo(x + c * L * 0.25 + s * w * 0.5, y + s * L * 0.25 - c * w * 0.5); cx.lineTo(x + c * L * 0.25 + s * L * 0.55, y + s * L * 0.25 - c * L * 0.55); cx.closePath(); cx.fill(); }
+function padShape(i, z) {      // a lily pad: a disc with a wedge notch, a darker green on the 12 pentagons
+  const [x, y] = scr(T[i].c), r = RAD * Math.sqrt(4 * Math.PI / T.length) * 0.43 * (0.35 + 0.65 * z), rot = i * 2.399;
+  cx.fillStyle = T[i].nbs.length === 5 ? '#6a9358' : (i % 2 ? COL.pad : COL.pad2); cx.beginPath(); cx.moveTo(x, y); cx.arc(x, y, r, rot + 0.35, rot + Math.PI * 2 - 0.35); cx.closePath(); cx.fill(); }
+function drawFrog(x, y, ang, s, hop, dead) {      // flat frog from above: body, two eye bumps forward, legs tucked (stretched back mid-jump)
+  const c = Math.cos(ang), sn = Math.sin(ang), at = (fx, fy) => [x + c * fx - sn * fy, y + sn * fx + c * fy], leg = hop > 0 ? 1.0 : 0.45;
+  cx.fillStyle = dead ? COL.dim : COL.frog;
+  for (const sd of [-1, 1]) { const [lx, ly] = at(-s * 0.55 - s * 0.6 * leg, sd * s * 0.55); const [kx, ky] = at(-s * 0.2, sd * s * 0.5); cx.lineWidth = s * 0.28; cx.strokeStyle = cx.fillStyle; cx.lineCap = 'round';
+    cx.beginPath(); cx.moveTo(kx, ky); cx.lineTo(lx, ly); cx.stroke(); const [fx, fy] = at(s * 0.45, sd * s * 0.55); cx.beginPath(); cx.moveTo(...at(s * 0.2, sd * s * 0.3)); cx.lineTo(fx, fy); cx.stroke(); }
+  cx.beginPath(); cx.ellipse(x, y, s * 0.72, s * 0.58, ang, 0, Math.PI * 2); cx.fill();
+  for (const sd of [-1, 1]) { const [ex, ey] = at(s * 0.42, sd * s * 0.32); cx.fillStyle = dead ? COL.dim : COL.frog; cx.beginPath(); cx.arc(ex, ey, s * 0.22, 0, Math.PI * 2); cx.fill();
+    cx.fillStyle = COL.ink; cx.beginPath(); cx.arc(ex + c * s * 0.05, ey + sn * s * 0.05, s * 0.1, 0, Math.PI * 2); cx.fill(); }
+  cx.fillStyle = COL.frogLight; cx.beginPath(); cx.ellipse(x - c * s * 0.1, y - sn * s * 0.1, s * 0.28, s * 0.2, ang, 0, Math.PI * 2); cx.fill(); }
+// the frog sprite: 6 frames of the jump, baked top-down from a rigged frog (tools/bake_frog.py + pixel_frog.py, the bee's pipeline); head points DOWN the sheet
+const FROG = new Image(); FROG.src = 'frog.png'; const FROG_N = 6; let FROG_RED = null, FROG_DARK = null;
+FROG.onload = () => { const tint = (k) => { const c = document.createElement('canvas'); c.width = FROG.naturalWidth; c.height = FROG.naturalHeight; const g = c.getContext('2d'); g.drawImage(FROG, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height), p = d.data; for (let q = 0; q < p.length; q += 4) { const r = p[q], gg = p[q + 1], b = p[q + 2]; p[q] = Math.min(255, gg * 1.15 * k); p[q + 1] = r * 0.55 * k; p[q + 2] = b * 0.5 * k; } g.putImageData(d, 0, 0); return c; };
+  FROG_RED = tint(1); FROG_DARK = tint(0.6); };      // the bad frogs: the same sheet, greens turned red
+function drawFrogSprite(x, y, ang, s, hop, dead, sheet) {
+  if (!FROG.complete || !FROG.naturalWidth) return drawFrog(x, y, ang, s, hop, dead);
+  const fw = FROG.naturalWidth / FROG_N, fh = FROG.naturalHeight, f = hop > 0 ? Math.min(FROG_N - 1, 1 + Math.floor((1 - hop) * (FROG_N - 1))) : 0, h = s * 4.2, w = h * fw / fh;
+  cx.save(); cx.translate(x, y); cx.rotate(ang - Math.PI / 2); cx.imageSmoothingEnabled = false; if (dead) cx.globalAlpha = 0.45;
+  cx.drawImage(sheet || FROG, f * fw, 0, fw, fh, -w / 2, -h / 2, w, h); cx.restore(); }
+// Ivy, Dec 20: "they need to be tilted so the look right": a red frog lies IN its tile's plane on the ball, so it squashes and turns as the ball curves away.
+// The sprite's across axis = the tile's side direction, its head axis (+y on the sheet) = forward, both projected through the camera (orthographic).
+function drawFrogOnBall(x, y, c, f3, s, hop, sheet) {
+  if (!sheet || !FROG.naturalWidth) return; const fwd = norm(sub(f3, mul(c, dot(f3, c)))), side = cross(c, fwd);
+  const P = (v) => { const w = view(v); return [w[0] * RAD, -w[1] * RAD]; }, F = P(fwd), S = P(side), fw = FROG.naturalWidth / FROG_N, fh = FROG.naturalHeight;
+  const fr = hop > 0 ? Math.min(FROG_N - 1, 1 + Math.floor((1 - hop) * (FROG_N - 1))) : 0, h = s * 4.2 / RAD, w = h * fw / fh;
+  cx.save(); cx.imageSmoothingEnabled = false; cx.transform(S[0] * w, S[1] * w, F[0] * h, F[1] * h, x, y); cx.drawImage(sheet, fr * fw, 0, fw, fh, -0.5, -0.5, 1, 1); cx.restore(); }
+// ALL ANGLES (Ivy, Dec 20: "They should be baked at all the orientations possible so they look 3d"): frog_views.png = the rigged frog baked from
+// 6 tilts x 12 azimuths (tools/bake_views.py), 6 jump frames each, 48 px cells. Each frog picks the view nearest to how the camera sees it, then
+// rolls it so its forward matches the screen. Frog's own frame: up = tile normal, forward = -Y in the bake.
+/* SNAKES ARE MUSICAL (Ivy, Dec 20: "We never made snakes musical"): a maraca shake per slither (two hits alternating), a shekere on every fourth
+   and when backing up; louder the nearer its head is to her; the second snake plays lower. Real recordings (sfx/SOURCES.md). */
+function snakeNote(sn, d, back) { const n = sn.n = (sn.n || 0) + 1, gain = Math.max(0.1, Math.min(1, 1.15 - d * 0.13)), rate = (G.snakes.indexOf(sn) % 2 ? 0.8 : 1) * (back ? 0.7 : 1);
+  play(back || n % 4 === 0 ? 'shake_c' : (n % 2 ? 'shake_a' : 'shake_b'), rate, gain * (back ? 0.7 : 0.8)); }
+const SNK = { step: 0.55, seek: 0.65, body: false }; /* bot, planet 3, 30 runs each: old 0.42/0.7/body = 16 snake deaths; 0.7/0.55 = 1; this = 6 */ window.__SNK = SNK;
+let SV_RED = null; /* RED SNAKES (Ivy, Dec 20: "Sneks should be Red"): the head atlas's yellows turned red at load; bands red and black */
+const SV = new Image(); SV.onload = () => { const c = document.createElement('canvas'); c.width = SV.naturalWidth; c.height = SV.naturalHeight; const g = c.getContext('2d'); g.drawImage(SV, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height), q = d.data; for (let i = 0; i < q.length; i += 4) if (q[i] > 150 && q[i + 1] > 95) { q[i] = Math.min(255, q[i] * 0.95); q[i + 1] = q[i + 1] * 0.26; q[i + 2] = q[i + 2] * 0.3 + 14; }
+  g.putImageData(d, 0, 0); SV_RED = c; }; SV.src = 'snake_views.png'; /* the modelled snake: 4 pieces (head, dark band, yellow band, tail), same view grid */
+const FS = new Image(); FS.src = 'frog_sink.png';
+const FV = new Image(); FV.src = 'frog_views.png'; const FV_T = [0.5, 16, 32, 48, 64, 80], FV_A = 12, FV_C = 64; let FV_RED = null, FV_DARK = null, FV_BOOM = null, FV_FLASH = null; const FUSE = 2.0;
+FV.onload = () => { const tint = (k, og) => { const c = document.createElement('canvas'); c.width = FV.naturalWidth; c.height = FV.naturalHeight; const g = c.getContext('2d'); g.drawImage(FV, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height), p = d.data; for (let q = 0; q < p.length; q += 4) { const r = p[q], gg = p[q + 1], b = p[q + 2]; p[q] = Math.min(255, gg * 1.15 * k); p[q + 1] = og ? gg * og : r * 0.55 * k;      /* og: an orange (the kamikaze) */ p[q + 2] = b * 0.5 * k; } g.putImageData(d, 0, 0); return c; };
+  FV_RED = tint(1); FV_DARK = tint(0.6); FV_BOOM = tint(1.1, 0.55); FV_FLASH = tint(2.6, 2.1); };
+function drawFrog3D(x, y, c, f3, s, hop, sheet, o, col) {      // o: the frog, to keep its view steady (no flicker between neighbours)
+  if (!FV.naturalWidth || !sheet) return false;
+  const n = view(c), fv = view(norm(sub(f3, mul(c, dot(f3, c))))), Ly = mul(fv, -1), Lx = cross(Ly, n), d = [Lx[2], Ly[2], n[2]];
+  const tilt = Math.acos(Math.max(-1, Math.min(1, d[2]))) * 180 / Math.PI, azr = Math.atan2(d[1], d[0]) / (2 * Math.PI / FV_A);
+  // Ivy, Dec 20: "It shakes": keep the frog's current view until another is clearly nearer (more than 0.65 of a step away); straight above = one view
+  let ti = o && o._ti != null ? o._ti : 0, ai = o && o._ai != null ? o._ai : 0;
+  if (!o || Math.abs(tilt - FV_T[ti]) > 0.65 * 16) { ti = 0; FV_T.forEach((t, k) => { if (Math.abs(t - tilt) < Math.abs(FV_T[ti] - tilt)) ti = k; }); }
+  const daz = ((azr - ai) % FV_A + FV_A * 1.5) % FV_A - FV_A / 2; if (!o || Math.abs(daz) > 0.65) ai = ((Math.round(azr) % FV_A) + FV_A) % FV_A;
+  if (ti === 0) ai = 0; if (o) { o._ti = ti; o._ai = ai; }
+  const tr = FV_T[ti] * Math.PI / 180, az = ai * 2 * Math.PI / FV_A, db = [Math.sin(tr) * Math.cos(az), Math.sin(tr) * Math.sin(az), Math.cos(tr)];      // the baked camera direction
+  const U = [0, 0, 1], up = norm(sub(U, mul(db, dot(U, db)))), right = cross(up, db), img = (v) => [dot(v, right), -dot(v, up)];
+  const fI = img([0, -1, 0]), fS = [fv[0], -fv[1]], uI = img(U), uS = [n[0], -n[1]], useF = Math.min(Math.hypot(...fI), Math.hypot(...fS)) > 0.25;      // forward decides the roll unless it points at the camera
+  const roll = useF ? Math.atan2(fS[1], fS[0]) - Math.atan2(fI[1], fI[0]) : Math.atan2(uS[1], uS[0]) - Math.atan2(uI[1], uI[0]);
+  const fr = col != null ? col : (hop > 0 ? Math.min(5, 1 + Math.floor((1 - hop) * 5)) : 0), D = s * 6.2;
+  cx.save(); cx.imageSmoothingEnabled = false; cx.translate(x, y); cx.rotate(roll); cx.drawImage(sheet, fr * FV_C, (ti * FV_A + ai) * FV_C, FV_C, FV_C, -D / 2, -D / 2, D, D); cx.restore(); return true; }
+/* ONE PIXEL LOOK (Ivy, Dec 20: "The highlights on the snek and it's sections don't match the pixel look of the frog. Neither do the tiles"):
+   tiles, markers, stars, effects and snake bodies are drawn smooth, then this snaps that whole layer to square pixels the size of the frog
+   sprites' pixels (point-sampled down, blown back up with no smoothing); the sprites are drawn after it, untouched. */
+const LO = document.createElement('canvas'), LX = LO.getContext('2d');
+function pixelate(tileR) { const blk = Math.max(2, Math.round(tileR * 0.067)) * DPR, cy = (H / 2 + 24) * DPR, R = RAD * 1.12 * DPR;
+  const y0 = Math.max(60 * DPR, Math.floor((cy - R) / blk) * blk), y1 = Math.min(cv.height, Math.ceil((cy + R) / blk) * blk), w = Math.ceil(cv.width / blk), h = Math.ceil((y1 - y0) / blk); if (h <= 0) return;
+  if (LO.width !== w || LO.height !== h) { LO.width = w; LO.height = h; }
+  LX.imageSmoothingEnabled = false; LX.drawImage(cv, 0, y0, w * blk, h * blk, 0, 0, w, h);
+  cx.save(); cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = 1; cx.imageSmoothingEnabled = false; cx.drawImage(LO, 0, 0, w, h, 0, y0, w * blk, h * blk); cx.restore(); }
+let last = performance.now();
+function frame(now) { try { frameBody(now); } catch (err) { console.error(err); window.__lastErr = String(err && err.stack || err); cx.globalAlpha = 1; ZOOM = 1; } requestAnimationFrame(frame); } /* one bad frame never stops the game */
+function frameBody(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; if (CREDITS) { drawCredits(); return; } update(dt);
+  if (G.breath) G.breath = Math.max(0, G.breath - dt * 3);
+  // camera follows her tile
+  const want = lerpTile(G.you)[0]; camZ = camZ ? norm(slerpVec(camZ, want, Math.min(1, dt * 6))) : want; BASIS = aimBasis(camZ, BASIS ? BASIS[1] : null);
+  const tileR = RAD * Math.sqrt(4 * Math.PI / T.length) * 0.5;      // a tile's rough radius on screen at the front
+  cx.fillStyle = COL.bg; cx.fillRect(0, 0, W, H); cx.fillStyle = COL.ink; cx.fillRect(14, 50, W - 28, 3);
+
+  // the ball's silhouette (paper gap colour) then front tiles, back ones skipped
+  // no grey disc behind the ball (Ivy, Dec 20: "The grey of the ball outline should go. Just the face planes making up the outline")
+  // tiles at the horizon too, back to front, so the ball's edge is a full ring of faces (no disc behind it any more)
+  /* PLANET CHANGE (Dec 20, "Look for confusing transitions": it was a hard cut, and the header said the next planet early) */
+  if (G.pendingLevel) { const q = Math.min(1, 1 - (G.pendingLevel - G.clock) / 0.6); ZOOM = 1 - 0.3 * q * q; BALL_A = 1 - q; }
+  else { const q = Math.min(1, (G.clock - (G.arriveAt || 0)) / 0.45); ZOOM = 0.75 + 0.25 * (1 - (1 - q) * (1 - q)); BALL_A = q; }
+  cx.globalAlpha = BALL_A;
+  const ORDER = [...T.keys()].map((i) => [i, view(T[i].c)[2]]).filter((p) => p[1] > SLIVER).sort((p, q) => p[1] - q[1]); /* no slivers at the edge (Ivy, Dec 20: "If a space it only a sliver it shouldn't be drawn") */
+  for (const [i, z] of ORDER) { poly(i, 0.93);
+    cx.fillStyle = G.pads.has(i) ? (i % 3 ? COL.pad2 : COL.pad) : (i % 3 ? COL.water2 : COL.water); cx.fill(); }
+  const near = G.tick / G.tickLen;
+  // where every red frog will land, marked on that tile (Ivy, Dec 20: "the red frogs need their orientation marked on the other tiles too")
+  for (const e of G.enemies) { if (e.kind !== 'boomer' || e.lock == null) continue; const k = 1 - e.fuse / FUSE, fl = e.ph < 0.5 ? 1 : 0;      // the kamikaze's target
+    for (const b of T[e.lock].nbs) { if (view(T[b].c)[2] < 0.05) continue; poly(b, 0.85); cx.fillStyle = 'rgba(232,120,30,' + (0.15 + 0.3 * k) + ')'; cx.fill(); }
+    if (view(T[e.lock].c)[2] > 0.05) { poly(e.lock, 0.9); cx.fillStyle = fl ? 'rgba(232,120,30,0.85)' : 'rgba(200,50,30,0.85)'; cx.fill(); poly(e.lock, 0.3 + 0.6 * (1 - k)); cx.lineWidth = 3; cx.strokeStyle = COL.ink; cx.stroke(); } }
+  for (const e of G.enemies) { if (e.sits || e.hop || e.kind === 'boomer') continue; const j = fnext(e); if (j === e.i || view(T[j].c)[2] < SLIVER || view(T[e.i].c)[2] < SLIVER) continue;
+    const k = e.kind === 'hunter' ? (e.seen ? Math.min(1, (G.t - e.seen) / HUNT.warn) : 0.15) : near; poly(j, 0.72);
+    cx.lineWidth = Math.max(3, tileR * (0.16 + 0.22 * k)); cx.strokeStyle = k > 0.7 ? '#c8321e' : 'rgba(200,50,30,' + (0.65 + 0.35 * k) + ')'; cx.stroke(); }
+  if (G.tongue && G.tongue.path.length) { const tg = G.tongue, k = Math.sin(Math.min(1, tg.t / 0.3) * Math.PI), pts = [G.you.i, ...tg.path].map((i) => scr(T[i].c));
+    const L = (pts.length - 1) * k; let e = pts[0]; cx.strokeStyle = tg.fed ? '#d9576e' : 'rgba(217,87,110,0.5)'; cx.lineWidth = tileR * 0.16; cx.lineCap = 'round'; cx.beginPath(); cx.moveTo(pts[0][0], pts[0][1]);
+    for (let q = 1; q < pts.length; q++) { const f = Math.max(0, Math.min(1, L - (q - 1))); if (f <= 0) break; e = [pts[q - 1][0] + (pts[q][0] - pts[q - 1][0]) * f, pts[q - 1][1] + (pts[q][1] - pts[q - 1][1]) * f]; cx.lineTo(e[0], e[1]); }
+    cx.stroke(); cx.fillStyle = '#d9576e'; cx.beginPath(); cx.arc(e[0], e[1], tileR * 0.17, 0, Math.PI * 2); cx.fill(); }
+  for (const s of G.stars) if (!s.got) { const [x, y, z] = scr(T[s.i].c); if (z < SLIVER) continue; const k = tileR * 0.7 * (0.4 + 0.6 * z); cx.fillStyle = COL.star; cx.beginPath();
+    for (let q = 0; q < 16; q++) { const a = q * Math.PI / 8 + G.t * 0.4, rr = (q % 2 ? 0.42 : 1) * k; cx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } cx.fill(); }
+  for (let k = FX.length - 1; k >= 0; k--) { const f = FX[k]; f.t += dt; if ([f.at, f.from, f.to].some((i) => i != null && !T[i])) { FX.splice(k, 1); continue; }
+    if (f.k === 'stroke') { const a = 1 - f.t / 0.35; if (a <= 0) { FX.splice(k, 1); continue; } const [x0, y0] = scr(T[f.from].c), [x1, y1] = scr(T[f.to].c); cx.strokeStyle = COL.you; cx.globalAlpha = a; cx.lineWidth = tileR * 0.8 * a; cx.beginPath(); cx.moveTo(x0, y0); cx.lineTo(x1, y1); cx.stroke(); cx.globalAlpha = 1; }
+    else if (f.k === 'pulse') { const a = 1 - f.t / 0.25; if (a <= 0) { FX.splice(k, 1); continue; } if (view(T[f.at].c)[2] > 0.05) { cx.strokeStyle = COL.enemy; cx.lineWidth = 3; cx.globalAlpha = a; poly(f.at, 0.6 + 0.6 * (1 - a)); cx.stroke(); cx.globalAlpha = 1; } }
+    else if (f.k === 'burst') { const a = 1 - f.t / 0.5; if (a <= 0) { FX.splice(k, 1); continue; } const [x, y] = scr(T[f.at].c); cx.fillStyle = f.fire ? COL.you : COL.star;
+      for (let q = 0; q < 8; q++) { const ang = q * Math.PI / 4, d = tileR * (0.6 + 2.4 * (1 - a)), w = tileR * 0.3 * a; cx.fillRect(x + Math.cos(ang) * d - w / 2, y + Math.sin(ang) * d - w / 2, w, w); } } }
+  /* the splash rings live IN the pixel layer and INSIDE the water tile (Ivy, Dec 20: "Splash isn't pixely and extends beyond the tile"):
+     drawn before pixelate(), clipped to the tile's own polygon */
+  if (G.dead && G.splash != null && T[G.you.i] && view(T[G.you.i].c)[2] > SLIVER) { const [sx, sy] = scr(T[G.you.i].c); cx.save(); poly(G.you.i, 0.93); cx.clip();
+    for (let k = 0; k < 3; k++) { const a = G.splash - k * 0.22; if (a <= 0 || a > 1.1) continue; cx.strokeStyle = 'rgba(242,235,221,' + (1 - a / 1.1) + ')'; cx.lineWidth = Math.max(3, tileR * 0.12); cx.beginPath(); cx.ellipse(sx, sy, tileR * (0.2 + 0.75 * a), tileR * (0.2 + 0.75 * a) * 0.8, 0, 0, Math.PI * 2); cx.stroke(); }
+    cx.restore(); }
+  /* EVERYTHING THAT ISN'T A BAKED SPRITE IS DRAWN BEFORE pixelate() (Dec 20: the splash rings, then these, were smooth shapes on top of the pixels):
+     the hunter's ring, the kamikaze's bomb and aim arc, her frog's pale halo / red death disc, the swipe target */
+  for (const e of G.enemies) { if (e.kind !== 'boomer' && !(e.kind === 'hunter' && e.seen)) continue; const [p, hh] = lerpTile(e), [x, y0, z] = scr(p); if (z < SLIVER) continue; const sz = tileR * 0.62, y = y0 - hh * tileR * 0.4;
+    if (e.kind === 'hunter' && e.seen) { cx.strokeStyle = COL.ink; cx.lineWidth = 2; cx.beginPath(); cx.arc(x, y, sz * 1.25, 0, Math.PI * 2); cx.stroke(); }
+    /* THE KAMIKAZE TELLS ITS STORY (Ivy, Dec 20: "She knows how to avoid them but not what's happening"): a bomb with a lit spark on its back at all
+       times; once locked, a dashed arc from it to the tile it will jump on, the dashes running toward the target */
+    if (e.kind === 'boomer') { const br = sz * 0.5, bx = x + sz * 0.55, by = y0 - sz * 0.75;
+      cx.fillStyle = COL.ink; cx.beginPath(); cx.arc(bx, by, br, 0, Math.PI * 2); cx.fill(); cx.fillStyle = 'rgba(255,255,255,0.35)'; cx.beginPath(); cx.arc(bx - br * 0.35, by - br * 0.35, br * 0.22, 0, Math.PI * 2); cx.fill();
+      cx.strokeStyle = COL.ink; cx.lineWidth = Math.max(2, br * 0.28); cx.beginPath(); cx.moveTo(bx + br * 0.5, by - br * 0.7); cx.quadraticCurveTo(bx + br * 1.1, by - br * 1.5, bx + br * 1.3, by - br * 1.0); cx.stroke();
+      const sp = e.lock != null ? 1 : 0.6, fl = (e.ph || 0) < 0.5; cx.fillStyle = fl ? '#ffd23c' : '#e2452b'; const sx = bx + br * 1.3, sy = by - br * 1.0, sr = br * (0.45 + 0.35 * sp) * (fl ? 1.25 : 0.8);
+      cx.beginPath(); for (let q = 0; q < 8; q++) { const a = q * Math.PI / 4 + G.t * 6, rr2 = q % 2 ? sr * 0.45 : sr; cx.lineTo(sx + Math.cos(a) * rr2, sy + Math.sin(a) * rr2); } cx.fill();
+      if (e.lock != null && !e.leaping) { const [tx, ty, tz] = scr(T[e.lock].c); if (tz > 0.05) { const mx = (x + tx) / 2, my = Math.min(y0, ty) - Math.hypot(tx - x, ty - y0) * 0.45 - tileR * 0.6;
+        cx.save(); cx.setLineDash([tileR * 0.28, tileR * 0.2]); cx.lineDashOffset = -G.t * tileR * 2.4; cx.lineWidth = Math.max(3, tileR * 0.12); cx.strokeStyle = '#c8321e'; cx.lineCap = 'round';
+        cx.beginPath(); cx.moveTo(x, y0 - sz * 0.4); cx.quadraticCurveTo(mx, my, tx, ty); cx.stroke(); cx.restore();
+        const ax = tx - mx, ay = ty - my, al = Math.hypot(ax, ay) || 1, ux = ax / al, uy = ay / al, hs = tileR * 0.34; cx.fillStyle = '#c8321e'; cx.beginPath(); cx.moveTo(tx, ty); cx.lineTo(tx - ux * hs - uy * hs * 0.6, ty - uy * hs + ux * hs * 0.6); cx.lineTo(tx - ux * hs + uy * hs * 0.6, ty - uy * hs - ux * hs * 0.6); cx.closePath(); cx.fill(); } } } }
+  { const y = G.you, [p, hh] = lerpTile(y), [x, yy0] = scr(p), yy = yy0 - hh * tileR * 0.5 + Math.sin(y.bump * 20) * y.bump * 3, rr = tileR * 0.66, wet = G.dead && G.splash != null, dk = G.dead && !wet ? Math.min(1, G.deadT / 0.35) : 0;
+    if (!wet) { cx.fillStyle = G.dead ? 'rgba(200,40,30,' + (0.75 * dk) + ')' : 'rgba(242,235,221,0.75)'; cx.beginPath(); cx.arc(x, yy, rr * (1.05 + 0.9 * dk), 0, Math.PI * 2); cx.fill(); }
+    if (G.aim != null && T[G.aim] && !G.dead && !y.hop) { poly(G.aim, 0.8); cx.fillStyle = 'rgba(242,235,221,0.55)'; cx.fill(); cx.lineWidth = Math.max(3, tileR * 0.1); cx.strokeStyle = COL.ink; cx.stroke(); } }
+  const HEADS = [];
+  for (const sn of G.snakes || []) { const k = Math.min(1, (G.t - sn.last) / 0.3), P = sn.segs.map((t, i) => norm(add(mul(T[sn.prev[i]].c, 1 - k), mul(T[t].c, k))));
+    /* ONE TUBE (Ivy, Dec 20: "The snek connect is ugly" -- separate outlined beads lumped at every joint): the body is a single smooth shaded
+       stroke through the sections (curving at each tile), banded black/yellow, with a highlight; the baked 3D head and tail sit on its ends */
+    /* a section round the back sits on the ball's rim, so the snake wraps over the edge instead of crossing the front */
+    const rim = (q) => { const v = scr(q); if (v[2] >= 0.02) return v; const cx0 = W / 2, cy0 = H / 2 + 24, dx = v[0] - cx0, dy = v[1] - cy0, d = Math.hypot(dx, dy) || 1, R0 = RAD * (1 + 0.012 * (G.breath || 0)) * ZOOM; return [cx0 + dx / d * R0, cy0 + dy / d * R0, v[2]]; };
+    const S = P.map(rim), n = S.length, w = tileR * 0.62, M = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    /* the WHOLE snake shows while any of it is in front (Ivy, Dec 20: "The whole snake should always be visible if it's in the foreground") */
+    const front = S.some((q) => q[2] > 0.05), vis = (i) => front;
+    const sect = (i) => { const a = i === 0 ? S[0] : M(S[i - 1], S[i]), b = i === n - 1 ? S[i] : M(S[i], S[i + 1]); cx.moveTo(a[0], a[1]); cx.quadraticCurveTo(S[i][0], S[i][1], b[0], b[1]); };
+    cx.save(); cx.lineCap = 'round'; cx.lineJoin = 'round';
+    cx.beginPath(); for (let i = 0; i < n - 1; i++) if (vis(i)) sect(i); cx.strokeStyle = COL.ink; cx.lineWidth = w + 4; cx.stroke();
+    /* the TAIL is the tube tapering to a point (Ivy, Dec 20: "the tails are barbed which they shouldn't be" -- the baked cone was wider than the tube) */
+    if (n > 1 && vis(n - 1)) { const a = M(S[n - 2], S[n - 1]), e = S[n - 1], dx = e[0] - a[0], dy = e[1] - a[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, nx = -uy, ny = ux, tip = (() => { const t0 = [e[0] + ux * L * 0.9, e[1] + uy * L * 0.9], c0 = [W / 2, H / 2 + 24], R0 = RAD * ZOOM * 0.99, dd = Math.hypot(t0[0] - c0[0], t0[1] - c0[1]); return dd > R0 ? [c0[0] + (t0[0] - c0[0]) / dd * R0, c0[1] + (t0[1] - c0[1]) / dd * R0] : t0; })();
+      cx.beginPath(); cx.moveTo(a[0] + nx * w / 2, a[1] + ny * w / 2); cx.quadraticCurveTo(e[0] + nx * w * 0.36, e[1] + ny * w * 0.36, tip[0], tip[1]); cx.quadraticCurveTo(e[0] - nx * w * 0.36, e[1] - ny * w * 0.36, a[0] - nx * w / 2, a[1] - ny * w / 2); cx.closePath();
+      cx.fillStyle = (n - 1) % 2 ? '#1d1d24' : '#d8321e'; cx.fill(); cx.lineWidth = 2; cx.strokeStyle = COL.ink; cx.stroke(); }
+    for (let i = n - 2; i >= 0; i--) { if (!vis(i)) continue; cx.beginPath(); sect(i); cx.strokeStyle = i % 2 ? '#1d1d24' : '#d8321e'; cx.lineWidth = w; cx.stroke(); }
+    cx.translate(-w * 0.14, -w * 0.18); for (let i = n - 2; i >= 0; i--) { if (!vis(i)) continue; cx.beginPath(); sect(i); cx.strokeStyle = i % 2 ? 'rgba(130,130,150,0.6)' : 'rgba(255,170,150,0.8)'; cx.lineWidth = w * 0.26; cx.stroke(); }
+    cx.restore();
+    for (const i of [0]) { const [x, yy, z] = S[i]; if (!front) continue; const f3 = i === 0 ? sub(P[0], P[1] || T[sn.segs[0]].c) : sub(P[i - 1], P[i]);
+      HEADS.push(() => drawFrog3D(x, yy, P[i], len(f3) > 1e-6 ? f3 : [1, 0, 0], tileR * 0.4, 0, SV_RED || SV, sn.objs[i], i === 0 ? 0 : 3)); } }
+  pixelate(tileR); HEADS.forEach((f) => f());
+  for (const e of G.enemies) { const [p, hh] = lerpTile(e), [x, y0, z] = scr(p); if (z < SLIVER) continue; const pre = near > 0.85 && e.kind !== 'hunter' ? (near - 0.85) / 0.15 : 0, sz = tileR * (0.62 + 0.08 * pre), y = y0 - hh * tileR * 0.4;
+    const nx = e.kind === 'boomer' ? (FOPT(e).sort((a, b) => (jumpDist(G.you.i).get(a) ?? 99) - (jumpDist(G.you.i).get(b) ?? 99))[0] ?? e.i) : fnext(e), [ax, ay] = scr(T[nx === e.i ? (T[e.i].nbs[0]) : nx].c), fa = e.hop && e.from != null ? (e.face ?? 0) : Math.atan2(ay - y, ax - x); if (!e.hop) e.face = fa;
+    if (!e.hop && nx !== e.i) e.fwd = sub(T[nx].c, T[e.i].c); drawFrog3D(x, y0, p, e.fwd || [1, 0, 0], sz * 0.95, e.hop, e.kind === 'hunter' ? FV_DARK : e.kind === 'boomer' ? ((e.ph || 0) < 0.5 ? FV_FLASH : FV_BOOM) : FV_RED, e); }
+  { const y = G.you, [p, hh] = lerpTile(y), [x, yy0] = scr(p), yy = yy0 - hh * tileR * 0.5 + Math.sin(y.bump * 20) * y.bump * 3, rr = tileR * 0.66;
+    // the dots round her token: one per neighbour (FIVE on a pentagon), the live one dark
+    /* no guide dots on the tiles in reach (Ivy, Dec 20: "Lose the guide dots for where you can jump") */
+    const tgt = G.aim, face = tgt != null ? (() => { const [tx, ty] = scr(T[tgt].c); return Math.atan2(ty - yy, tx - x); })() : (y.face ?? -Math.PI / 2);
+
+    const wet = G.dead && G.splash != null, dk = G.dead && !wet ? Math.min(1, G.deadT / 0.35) : 0; 
+    if (tgt != null && !y.hop) y.fwd3 = sub(T[tgt].c, T[y.i].c); else if (y.hop && y.from != null) y.fwd3 = sub(T[y.i].c, T[y.from].c);
+    if (wet) { const q = G.splash / 0.65; if (q < 1 && FS.naturalWidth) drawFrog3D(x, yy0, p, y.fwd3 || BASIS[1], rr * 1.05, 0, FS, y, Math.min(5, Math.floor(q * 6)));
+    }
+    else if (!drawFrog3D(x, yy0, p, y.fwd3 || BASIS[1], rr * (1.05 + 0.55 * dk), y.hop, G.dead && G.deadT > 0 && FV_RED ? FV_RED : FV, y)) drawFrogSprite(x, yy, y.hop ? (y.face ?? face) : face, rr * 1.05, y.hop, G.dead); if (!y.hop) y.face = face; }
+
+  cx.globalAlpha = 1; ZOOM = 1;
+  cx.fillStyle = COL.ink; cx.textAlign = 'left'; cx.font = '800 ' + Math.round(Math.min(26, Math.max(16, tileR * 0.9))) + 'px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('Planet ' + (G.shown || G.level), 14, 40); /* no points anywhere (Ivy, Dec 20: "The points are unneeded"): the planet you're on is the score */
+  cx.textAlign = 'right'; cx.font = '500 13px "Helvetica Neue", Helvetica, Arial, sans-serif'; 
+  if (G.bannerT > 0 && !G.dead) { cx.globalAlpha = Math.min(1, G.bannerT); cx.fillStyle = COL.ink; cx.textAlign = 'center'; cx.font = '500 13px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('PLANET ' + (G.shown || G.level), W / 2, 84); cx.font = '800 34px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText(G.banner, W / 2, 120); cx.globalAlpha = 1; }
+  if (creditsShown()) { cx.fillStyle = COL.dim; cx.textAlign = 'center'; cx.font = '500 12px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('credits', W / 2, H - 18); }
+  { const hint = G.dead ? '' : !TAUGHT.hop ? 'tap or swipe to hop' : (!TAUGHT.lick && G.fuel >= 0.25 && G.enemies.length) ? 'tap a red frog to lick it' : (!TAUGHT.star && G.level === 1 && G.t > 4) ? 'get the stars' : '';
+    if (hint) { cx.fillStyle = COL.ink; cx.textAlign = 'center'; cx.font = '700 17px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText(hint, W / 2, H / 2 + 24 + RAD + 44); } }
+  if (G.dead && G.deadT > 0.8) { const k = Math.min(1, (G.deadT - 0.8) / 0.12); cx.fillStyle = '#a3261a'; /* ONE death screen for every death (Ivy, Dec 20: "It should be the same death screen not say slash in blue. Consistency!") */ /* red bars (Ivy, Dec 20: "The lines read as a glitch. Make them red") */ for (let b = 0; b < 3; b++) cx.fillRect(0, H * (0.33 + b * 0.12), W * k, 20);
+    cx.fillStyle = COL.bg; cx.textAlign = 'center'; cx.font = '800 18px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('dead', W / 2, H * 0.45 + 15); cx.font = '500 13px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('tap to try this planet again', W / 2, H * 0.57 + 15); }
+}
+requestAnimationFrame(frame);
+window.__credits = () => CREDITS; window.__G = () => G; window.__T = () => T; window.__tap = tap; window.__down = down; window.__up = up; window.__update = (dt) => update(dt); window.__newLevel = newLevel; window.__scr = (i) => scr(T[i].c); window.__OPT = (i) => OPT(i); window.__bfs = bfs; window.__hop = (t) => hop(t);
+</script>
+<!-- the play record (playlog.js): its own tag, so a blocker that refuses it cannot stop the game -->
+<script src="playlog.js"></script></body></html>
