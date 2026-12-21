@@ -173,7 +173,7 @@ const CREDIT_LINES = [['FROG PLANET', 1], ['a game from Ivy and Iris', 0], ['', 
 function drawCredits() { cx.fillStyle = COL.bg; cx.fillRect(0, 0, W, H); cx.textAlign = 'center'; let yy = Math.max(46, H / 2 - 290);
   for (const [t, k] of CREDIT_LINES) { cx.fillStyle = k === 3 ? COL.dim : COL.ink; cx.font = (k === 1 ? '800 30px' : k === 2 ? '700 13px' : '500 14px') + ' "Helvetica Neue", Helvetica, Arial, sans-serif'; yy += k === 1 ? 34 : t ? 22 : 12; if (t) cx.fillText(t, W / 2, yy); } }
 function down(px, py) { audio(); if (AC && AC.state !== 'running') AC.resume(); if (CREDITS) { CREDITS = false; return; } if (onCredits(px, py)) { CREDITS = true; return; } if (!G || G.dead) { tap(); return; } drag = { x0: px, y0: py, x: px, y: py, tile: tileAt(px, py) }; /* the tile under her finger WHEN IT TOUCHES (the ball may still be turning) */ G.aim = null; }
-function move(px, py) { if (!drag) return; drag.x = px; drag.y = py; const dx = px - drag.x0, dy = py - drag.y0; G.aim = Math.hypot(dx, dy) > SWIPE_PX ? aimFor(dx, dy) : null; }
+function move(px, py) { if (!drag) return; drag.x = px; drag.y = py; const dx = px - drag.x0, dy = py - drag.y0; G.aim = Math.hypot(dx, dy) > SWIPE_PX ? dirTile(dx, dy) : null; }      /* a swipe is a DIRECTION now, its length no longer matters (Dec 21) */
 function up() { if (!drag) return; const d = drag, dx = d.x - d.x0, dy = d.y - d.y0; drag = null; const aim = G.aim; G.aim = null; if (G.dead) return;
   if (Math.hypot(dx, dy) > SWIPE_PX) { if (aim != null) hop(aim); return; }
   // a tap: on a red frog in reach = lick it; on a green tile in reach = hop there (Ivy, Dec 20: "should be able to just tap where I want to go as well")
@@ -209,7 +209,9 @@ const D8 = { q: [-1, -1], w: [0, -1], e: [1, -1], a: [-1, 0], d: [1, 0], z: [-1,
 function spacing() { const y = G.you, [px, py] = scr(T[y.i].c); let sm = 0, n = 0; for (const m of T[y.i].nbs) { const [x, yy] = scr(T[m].c); sm += Math.hypot(x - px, yy - py); n++; } return sm / n; }
 function aimDir(dx, dy, far) { const L = Math.hypot(dx, dy); if (!L || !G || G.dead || G.intro > 0) return; const q = spacing() * (far ? 2 : 1) / 1.4; G.aim = aimFor(dx / L * q, dy / L * q); }
 function dirTile(dx, dy) { const y = G.you, [px, py] = scr(T[y.i].c), want = Math.atan2(dy, dx), TOL = 0.62; let best = null, bd = TOL, bestF = null, bdF = TOL;      /* 0.62 rad = 35 degrees: touching tiles sit 60 degrees apart, so one is always within 30 */
-  for (const r of OPT(y.i)) { if (!G.pads.has(r.j)) continue; const [x, yy] = scr(T[r.j].c); let da = Math.abs(Math.atan2(yy - py, x - px) - want); if (da > Math.PI) da = 2 * Math.PI - da; const near = T[y.i].nbs.includes(r.j);
+  /* Ivy, Dec 21: "Can we make it so swiping makes you jump over enemies or only move one if there's a safe move?" A tile with a frog or a snake on it is not a place to land: one step when the touching tile that way is free, else over it to the free tile two away. Swipes, keys and d-pad all use this. */
+  const taken = (j) => G.enemies.some((e) => e.i === j) || (G.snakes || []).some((sn) => sn.segs.includes(j));
+  for (const r of OPT(y.i)) { if (!G.pads.has(r.j) || taken(r.j)) continue; const [x, yy] = scr(T[r.j].c); let da = Math.abs(Math.atan2(yy - py, x - px) - want); if (da > Math.PI) da = 2 * Math.PI - da; const near = T[y.i].nbs.includes(r.j);
     if (near && da < bd) { bd = da; best = r.j; } if (!near && da < bdF) { bdF = da; bestF = r.j; } } return best != null ? best : bestF; }
 function dirHop(dx, dy) { audio(); if (AC && AC.state !== 'running') AC.resume(); if (CREDITS) { CREDITS = false; return; } if (!G || G.dead) { tap(); return; } if (G.intro > 0) return;
   if (G.you.hop > 0) { G.qdir = [dx, dy]; return; } const t = dirTile(dx, dy); G.aim = null; if (t != null) hop(t); else G.you.bump = 1; }
