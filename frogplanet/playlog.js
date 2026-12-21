@@ -36,6 +36,13 @@
   const setOn = v => { on = !!v; cb.checked = on; try { localStorage[KEY] = on ? "1" : "0"; } catch (e) {} if (!on) q = []; };
   cb.addEventListener("change", () => setOn(cb.checked));
   ["pointerdown", "pointerup", "pointercancel", "touchstart", "touchend", "mousedown", "click", "wheel", "keydown", "keyup"].forEach(n => box.addEventListener(n, e => e.stopPropagation()));
+  /* THIS ONE IS OURS (Ivy, Dec 20, about a 26-minute visit on itch: "I don't know if that was me or not"): inside itch's frame nothing tells our
+     browsers from a visitor's. Press and HOLD this box for a second and a half, once per browser: it is marked ours for good (also on itch). */
+  let holdT = 0, marked = false; const txt = box.lastChild;
+  box.addEventListener("pointerdown", () => { clearTimeout(holdT); holdT = setTimeout(() => { marked = true; ours = true; try { localStorage.frogMaker = "1"; } catch (e) {} txt.textContent = "this browser is ours now"; }, 1500); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(n => box.addEventListener(n, () => clearTimeout(holdT)));
+  box.addEventListener("click", e => { if (marked) { e.preventDefault(); marked = false; } }, true);
+  if (ours) txt.textContent = "Help the dev make the game better (ours)";
   if (document.body) document.body.appendChild(box); else addEventListener("DOMContentLoaded", () => document.body.appendChild(box));
   window.__playlog = { get on() { return on; }, set on(v) { setOn(v); }, sid, ours, get queued() { return q.length; } };
   // watch the game
