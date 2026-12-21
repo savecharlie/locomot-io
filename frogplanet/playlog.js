@@ -15,6 +15,7 @@
   let ours = false; try { if (/[?&]maker\b/.test(location.search)) localStorage.frogMaker = "1";
     if (!localStorage.frogSeen) { localStorage.frogSeen = "1"; if (+(localStorage.frogPlanet || 1) > 1) localStorage.frogMaker = "1"; }
     ours = localStorage.frogMaker === "1"; } catch (e) {}
+  if (navigator.webdriver) ours = true;      /* a browser driven by a test script (Iris's checks) is ours, never a visitor */
   const sid = (Math.random().toString(36).slice(2) + "xxxxxxxxxx").replace(/[^a-z0-9]/g, "x").slice(0, 10);
   const t0 = performance.now(), T = () => Math.round((performance.now() - t0) / 100) / 10;
   const where = /itch\.(io|zone)$/.test(location.hostname) ? "itch" : /locomot\.io$/.test(location.hostname) ? "site" : location.hostname || "local";
@@ -43,13 +44,12 @@
     const G = window.__G && window.__G(); if (!G || !G.you) return;
     box.style.display = began ? "none" : "";
     if (G !== pG || G.level !== pLevel || G.arriveAt !== pArrive) {      // a new game object, a new planet, or the same planet laid again
+      /* A CLEAR is the planet number going up by one without a death (Dec 20: the old check, "all stars got", fired after the game had already moved on, so every clear was written against the NEXT planet with 0 s and 0 hops) */
+      if (began && pG && G.level === pLevel + 1 && !pDead) add(["won", pLevel, Math.round(T() - tStart), hops]);
       if (began) add(["planet", G.level, G.banner || ""]);
       pG = G; pLevel = G.level; pArrive = G.arriveAt; pTile = G.you.i; hops = 0; tStart = T(); pDead = false; pStars = 0;
     }
     if (G.you.i !== pTile) { pTile = G.you.i; hops++; if (!began) { began = true; add(["planet", G.level, G.banner || ""]); } }
-    const got = G.stars.filter(s => s.got).length;
-    if (got === G.stars.length && pStars < got && G.stars.length) add(["won", G.level, Math.round(T() - tStart), hops]);
-    pStars = got;
     if (G.dead && !pDead) { pDead = true; const y = G.you.i, e = G.enemies.find(e => e.i === y);
       const cause = G.splash != null ? "water" : e ? ({ guard: "guard", hunter: "hunter", boomer: "kamikaze" })[e.kind] || e.kind : (G.snakes || []).some(s => s.segs[0] === y) ? "snake" : "blast";
       add(["dead", G.level, cause, Math.round(T() - tStart), hops]); send(false); }
