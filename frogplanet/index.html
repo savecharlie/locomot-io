@@ -76,13 +76,35 @@ const FOPT = (e) => OPT(e.i).filter((o) => G.pads.has(o.j)).map((o) => o.j);
 /* guards step to a touching green tile when there is one (a readable marker, six-ish choices), hopping two only when none is green */
 const GOPT = (e) => { const near = T[e.i].nbs.filter((j) => G.pads.has(j)); return near.length && (G.isle.get(e.i) || 0) >= 5 ? near : FOPT(e); }; /* on an island under 5 tiles a frog hops off across the water (Ivy, Dec 20: "Islands need to avoid a frog hoping back and forth on a tiny item") */
 const HUNT = { warn: 0.7, every: 1.6 }; /* bot, 20 runs: 0.5/1.0 = 8 and 17 hunter deaths on planets 5 and 9; 0.7/1.6 = 2 and 15; 0.8/2.2 = 3 and 10 */ window.__HUNT = HUNT;
-const fnext = (e) => { if (e.kind === 'hunter') return e.plan ?? e.i; let o = e.kind === 'guard' || (e.kind === 'hunter' && !e.useHop) ? GOPT(e) : FOPT(e); if (e.kind === 'guard' && o.length > 1) o = o.filter((j) => j !== e.from); /* a guard doesn't turn straight back when it has another way */ const n = o.length; if (!n) return e.i; const k = e.a * n / 6; return o[Math.floor(((k % n) + n) % n)]; };
+/* LEAPFROG (Dec 21 2026). Iris: "when you leap over a red frog, it turns green, and now it's yours". Ivy: "Snakes should turn green too! And green
+   snakes should hunt red frogs and red snakes should eat green frogs. Green frogs should attack red frogs too. Chaos!"
+   Her two-tile hop flips every red frog, hunter and red snake on the tile(s) it passes over (o.ally). A kamikaze too, any time before it leaps (Ivy: "Hopping kamikazes
+   before they blow should reset them and turn them green"): fuse out, and now it hunts red frogs; a green blast hurts only the reds.
+   Green frog: on the beat, one hop toward the nearest red frog, lands on it = it's gone; none left = it tags along with her.
+   Green snake: chases red frogs, never bites her. Red snake: chases her or a green frog, whichever is nearer by land. */
+const overTiles = (a, b) => T[a].nbs.includes(b) ? [] : T[a].nbs.filter((m) => T[m].nbs.includes(b));
+function flipOver(a, b) { let n = 0; const mid = overTiles(a, b);
+  for (const e of G.enemies) if (!e.ally && !e.leaping && mid.includes(e.i)) { e.ally = true; if (e.kind === 'boomer') { e.lock = null; e.fuse = 0; e.last = G.t; } else e.kind = 'guard'; e.plan = null; e.want = null; e.seen = 0; FX.push({ k: 'burst', at: e.i, t: 0, col: '#5fae3c' }); n++; }
+  for (const sn of G.snakes || []) if (!sn.ally && sn.segs.some((t) => mid.includes(t))) { sn.ally = true; sn.mem = []; for (const t of sn.segs) FX.push({ k: 'burst', at: t, t: 0, col: '#5fae3c' }); n++; }
+  if (n) { learn('leap'); G.flips = (G.flips || 0) + n; [0, 2, 4, 5].forEach((d, k) => setTimeout(() => play('note', Math.pow(2, PENTA[d] / 12), 0.8), 70 + k * 65)); } }
+function mfs(src, nb) { const D = new Map(src.map((i) => [i, 0])), Q = [...src]; for (let k = 0; k < Q.length; k++) for (const v of nb(Q[k])) if (!D.has(v) && G.pads.has(v)) { D.set(v, D.get(Q[k]) + 1); Q.push(v); } return D; }
+const byHop = (u) => T[u].ring.map((q) => q.j), byLand = (u) => T[u].nbs;
+function allyMove(e, D, taken) { const reds = G.enemies.filter((o) => !o.ally && !o.leaping), y = G.you, way = mfs(reds.length ? reds.map((o) => o.i) : [y.i], byHop);
+  const free = (j) => j !== y.i && !D.has(j) && !taken.has(j) && !G.enemies.some((o) => o !== e && o.ally && o.i === j) && (reds.length || !G.stars.some((q) => !q.got && q.i === j));
+  const opts = FOPT(e).filter(free).sort((a, b) => (way.get(a) ?? 99) - (way.get(b) ?? 99) || Math.random() - 0.5), here = way.get(e.i) ?? 99;
+  if (!opts.length || (!reds.length && here <= 1)) return e.i; return (way.get(opts[0]) ?? 99) <= here ? opts[0] : e.i; }
+/* Ivy, Dec 21: "kamikazes should get replaced by a frog of the same color on the opposite side of the planet": then: "the replacement frogs are
+   kamikazes. That way a level with two always has two". However one goes (blows, eaten, caught in a blast), a new kamikaze of its colour appears on the free green tile nearest the point straight through the ball from the blast, never within two tiles of her. */
+function farFrog(at, ally) { const c = T[at].c, ND = bfs(G.you.i, () => false); let j = -1, bd = 2; for (const i of G.pads) { if ((ND.get(i) ?? 9) < 3 || inWay(i) || G.stars.some((q) => !q.got && q.i === i)) continue; const d = dot(T[i].c, c); if (d < bd) { bd = d; j = i; } }
+  if (j < 0) return; G.enemies.push({ kind: 'boomer', ally, i: j, a: 0, spd: 0, hop: 0, from: null, last: G.t, lock: null, fuse: 0 }); FX.push({ k: 'burst', at: j, t: 0, fire: true, col: ally ? '#5fae3c' : null }); }
+function eat(o) { G.enemies.splice(G.enemies.indexOf(o), 1); play('gulp', 0.9, 1.5); FX.push({ k: 'burst', at: o.i, t: 0, fire: !o.ally, col: o.ally ? '#5fae3c' : null }); if (o.kind === 'boomer') farFrog(o.i, !!o.ally); }
+const fnext = (e) => { if (e.ally) return e.want ?? e.i; if (e.kind === 'hunter') return e.plan ?? e.i; let o = e.kind === 'guard' || (e.kind === 'hunter' && !e.useHop) ? GOPT(e) : FOPT(e); if (e.kind === 'guard' && o.length > 1) o = o.filter((j) => j !== e.from); /* a guard doesn't turn straight back when it has another way */ const n = o.length; if (!n) return e.i; const k = e.a * n / 6; return o[Math.floor(((k % n) + n) % n)]; };
 const fmove = (e, j) => { e.from = e.i; e.i = j; e.hop = 1; };
 function jumpDist(from) { const D = new Map([[from, 0]]), Q = [from]; for (let k = 0; k < Q.length; k++) { const u = Q[k]; for (const r of T[u].ring) if (G.pads.has(r.j) && !D.has(r.j)) { D.set(r.j, D.get(u) + 1); Q.push(r.j); } } return D; }
 /* SURVIVAL (Ivy, Dec 20: "It should try to survive"): danger = snake sections, the tiles round a snake head, a kamikaze's blast zone.
    A frog never steps into danger, and a frog that can't do its job for 1.5 s hops to the safest green tile in reach. */
-function dangerSet() { const D = new Set(); for (const sn of G.snakes || []) { sn.segs.forEach((t) => D.add(t)); T[sn.segs[0]].nbs.forEach((t) => D.add(t)); }
-  for (const e of G.enemies) if (e.kind === 'boomer' && e.lock != null) { D.add(e.lock); T[e.lock].nbs.forEach((t) => D.add(t)); } return D; }
+function dangerSet(ally) { const D = new Set(); for (const sn of G.snakes || []) { sn.segs.forEach((t) => D.add(t)); if (!!sn.ally !== !!ally) T[sn.segs[0]].nbs.forEach((t) => D.add(t)); }      /* a frog fears only the other side's snakes */
+  for (const e of G.enemies) if (e.kind === 'boomer' && e.lock != null && !(ally && e.ally)) { D.add(e.lock); T[e.lock].nbs.forEach((t) => D.add(t)); } return D; }
 function safeMove(e, D) { const heads = (G.snakes || []).map((sn) => sn.segs[0]); const opts = FOPT(e).filter((j) => !D.has(j) && !G.enemies.some((o) => o !== e && o.i === j));
   if (!opts.length) return null; if (!heads.length) return opts[(Math.random() * opts.length) | 0];
   const far = (j) => Math.min(...heads.map((h) => len(sub(T[h].c, T[j].c)))); return opts.sort((a, b) => far(b) - far(a))[0]; }
@@ -131,15 +153,15 @@ function straight(from, to) {      // the neighbour of `to` that carries on most
   const d = norm(sub(T[to].c, T[from].c)); let best = -1, bd = -2; for (const j of T[to].nbs) { const e = norm(sub(T[j].c, T[to].c)), s = dot(d, e); if (s > bd) { bd = s; best = j; } } return best; }
 function tap() { if (G && G.dead && G.deadT < 0.8) return; /* a tap can't skip the death moment */ if (!G || G.dead) newGame(); }
 function hop(land) {
-  const y = G.you; if (y.hop || G.dead || G.intro > 0) return; if (!SNK.body && (G.snakes || []).some((sn) => sn.segs.slice(1).includes(land))) { y.bump = 1; return; } const R = OPT(y.i), ix = R.findIndex((r) => r.j === land); if (ix < 0 || !G.pads.has(land)) { y.bump = 1; return; }
+  const y = G.you; if (y.hop || G.dead || G.intro > 0) return; if (!SNK.body && (G.snakes || []).some((sn) => sn.segs.slice(sn.ally ? 0 : 1).includes(land)) || G.enemies.some((e) => e.ally && e.i === land)) { y.bump = 1; return; } const R = OPT(y.i), ix = R.findIndex((r) => r.j === land); if (ix < 0 || !G.pads.has(land)) { y.bump = 1; return; }
   const dir = Math.floor(ix * 6 / R.length); y.from = y.i; y.i = land; y.hop = 1; learn('hop'); noteFor(dir);      // (keeps the arrow's angle across ring sizes) the frog clears the tile between; water at the landing = no jump FX.push({ k: 'stroke', from: y.from, to: y.i, t: 0 });
-  hitCheck(); if (G.dead) return;
+  hitCheck(); if (G.dead) return; flipOver(y.from, y.i);
   const s = G.stars.find((s) => !s.got && s.i === y.i); if (s) { s.got = true; learn('star'); G.score += 10 * G.level; play('star');  FX.push({ k: 'burst', at: s.i, t: 0 });
     if (G.stars.every((s) => s.got)) { G.level++; G.score += 25; play('star', 1.5); G.pendingLevel = G.clock + 0.6; } }
 }
 /* DEATH READS (Ivy, Dec 20: "The glitch isn't clear. Should turn red and evil ribbet" ... "the death glitch"): her frog turns red and swells, an evil ribbit (a real croak played slow and low), and the black bars wait 0.8 s so it is seen */
 const evil = () => { play('caught', 1, 0.5); setTimeout(() => play('evil', 1, 1), 140); }; /* evil.ogg = a real bullfrog slowed, twice, the second lower: her pick from a reel of three (Dec 20: "I like b") */
-function hitCheck() { if (G.enemies.some((e) => e.i === G.you.i) || (G.snakes || []).some((sn) => SNK.body ? sn.segs.includes(G.you.i) : sn.segs[0] === G.you.i)) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } } }
+function hitCheck() { if (G.enemies.some((e) => !e.ally && e.i === G.you.i) || (G.snakes || []).some((sn) => sn.ally ? false : SNK.body ? sn.segs.includes(G.you.i) : sn.segs[0] === G.you.i)) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } } }
 // ---------- sound (real recordings, sfx/, credits in sfx/SOURCES.md)
 let AC = null; const BUF = {}, PENTA = [0, 2, 4, 7, 9, 12];
 function audio() { if (AC) return; try { AC = new AudioContext(); for (const k of ['hum', 'splash', 'shake_a', 'shake_b', 'shake_c', 'evil', 'hiss', 'boom', 'fuse', 'gulp', 'note', 'tick', 'star', 'caught', 'tabla_na', 'tabla_tin', 'tabla_ge', 'tabla_ke', 'tabla_dha', 'hunter_dum', 'hunter_tek', 'hunter_ka'])
@@ -189,8 +211,12 @@ function up() { if (!drag) return; const d = drag, dx = d.x - d.x0, dy = d.y - d
    she hops onto the water tile, then sinks (frog_sink.png: the sitting frog going under in 6 steps, baked at the same 72 views), a splash and
    rings; the try is over. */
 function dive(t) { const y = G.you; if (y.hop || G.dead || G.intro > 0) return; y.from = y.i; y.i = t; y.hop = 1; y.fwd3 = sub(T[t].c, T[y.from].c); }
+const inWay = (t) => G.enemies.some((e) => e.i === t) || (G.snakes || []).some((sn) => sn.segs.includes(t));
+function leapTile(t) { const y = G.you; if (!T[y.i].nbs.includes(t)) return null; const d = norm(sub(T[t].c, T[y.i].c));      // the free green tile straight on past t
+  return OPT(y.i).map((o) => o.j).filter((j) => G.pads.has(j) && !inWay(j) && overTiles(y.i, j).includes(t)).sort((a, b) => dot(norm(sub(T[b].c, T[y.i].c)), d) - dot(norm(sub(T[a].c, T[y.i].c)), d))[0] ?? null; }
 function actTap(t) {
   if (t == null || t < 0 || G.dead) return; const y = G.you, r = T[y.i].ring.find((r) => r.j === t);
+  if (inWay(t)) { const j = leapTile(t); if (j != null) { hop(j); return; } }
   if (G.enemies.some((e) => e.i === t)) return; /* no tongue any more (Dec 20: "Since we made movement free, the tongue may not be needed") */
   if (!G.pads.has(t) && !G.enemies.some((e) => e.i === t)) { if (r) dive(t); return; } /* a TAP on water in reach = jump in (swipes still pick green only) */
   if (OPT(y.i).some((o) => o.j === t)) { hop(t); return; }
@@ -222,7 +248,7 @@ function dirTile(dx, dy) { const y = G.you, [px, py] = scr(T[y.i].c), want = Mat
 function dirHop(dx, dy) { audio(); if (AC && AC.state !== 'running') AC.resume(); if (CREDITS) { CREDITS = false; return; } if (!G || G.dead) { tap(); return; } if (G.intro > 0) return;
   if (G.you.hop > 0) { G.qdir = [dx, dy]; return; } const t = dirTile(dx, dy); G.aim = null; if (t != null) hop(t); else G.you.bump = 1; }
 function go() { audio(); if (AC && AC.state !== 'running') AC.resume(); if (CREDITS) { CREDITS = false; return; } if (!G || G.dead) { tap(); return; } if (G.aim == null) return; if (G.you.hop > 0) G.queued = G.aim; else hop(G.aim); G.aim = null; }
-function hoverTarget(t) { if (t == null || t < 0 || !G || G.dead || G.intro > 0) return null; const y = G.you; if (!G.pads.has(t) || G.enemies.some((e) => e.i === t)) return null; if (OPT(y.i).some((o) => o.j === t)) return t;
+function hoverTarget(t) { if (t == null || t < 0 || !G || G.dead || G.intro > 0) return null; const y = G.you; if (inWay(t)) return leapTile(t); if (!G.pads.has(t)) return null; if (OPT(y.i).some((o) => o.j === t)) return t;
   const here = len(sub(T[y.i].c, T[t].c)), best = OPT(y.i).filter((o) => G.pads.has(o.j)).sort((a, b) => len(sub(T[a.j].c, T[t].c)) - len(sub(T[b.j].c, T[t].c)))[0]; return best && len(sub(T[best.j].c, T[t].c)) < here ? best.j : null; }
 function inputTick(dt) { if (!G) return; if (G.qdir && !G.you.hop && !G.dead) { const q = G.qdir; G.qdir = null; dirHop(q[0], q[1]); } if (G.dead) G.qdir = null;
   let pad = null; const pads = navigator.getGamepads ? navigator.getGamepads() : []; for (const p of pads) if (p && p.connected) { pad = p; break; } if (!pad) return;
@@ -252,7 +278,7 @@ function update(dt) {
   for (const e of G.enemies) { e.a += dt * e.spd; e.hop = Math.max(0, e.hop - dt * 6); }
   const FLD = bfs(y.i, isWall), hd = (i) => FLD.get(i) ?? 99;
   const JD = jumpDist(y.i), jd = (i) => JD.get(i) ?? 99;
-  const DANGER = dangerSet();
+  const DANGER = dangerSet(false), DANGERG = dangerSet(true);
   /* THE PACK PLANS (Ivy, Dec 20: "Hunters aren't very smart"; bot: 1 hunter catch in 40 runs). Roles by order: 0 chaser -> her tile; 1 ambusher -> the
      star nearest her; 2 cutter -> the tile in her reach farthest from where she just came from; 3+ flanker -> the tile in her reach farthest from the
      chaser. Any hunter that can reach her tile in one move goes for her. A hunter picks its next tile (walk or two-tile hop over water) nearest its
@@ -275,6 +301,12 @@ function update(dt) {
   for (const e of G.enemies) { if (e.kind !== 'boomer') continue; /* Ivy, Dec 20: "needs to flash faster as it's closer and give you more time" */
     const wd = hd(e.i), rate = e.lock != null ? 3 + 12 * (1 - e.fuse / FUSE) : (wd >= 7 ? 0.8 : 1 + (7 - wd) * 0.7); e.ph = ((e.ph || 0) + dt * rate) % 1; }
   for (const e of [...G.enemies]) { if (e.kind !== 'boomer' || !G.enemies.includes(e)) continue;
+    if (e.ally && !e.leaping) {      /* a green kamikaze: homes on the nearest red frog, its lock follows that frog until it leaps */
+      const reds = G.enemies.filter((o) => !o.ally && !o.leaping), near = bfs(e.i, () => false);
+      if (e.lock != null) { if (!reds.includes(e.tgt) || (near.get(e.tgt.i) ?? 9) > 3) { e.lock = null; e.last = G.t; continue; } e.lock = e.tgt.i; }
+      else { const t = e.hop ? null : reds.filter((o) => (near.get(o.i) ?? 9) <= 2)[0]; if (t) { e.tgt = t; e.lock = t.i; e.fuse = FUSE * 0.6; play('fuse', 1, 0.7); continue; }
+        if (reds.length && G.t - e.last > 0.9 && !e.hop) { const way = mfs(reds.map((o) => o.i), byHop), here = way.get(e.i) ?? 99, j = FOPT(e).filter((j) => j !== y.i && !DANGERG.has(j) && (way.get(j) ?? 99) < here && !G.enemies.some((o) => o.i === j)).sort((a, b) => way.get(a) - way.get(b))[0];
+          if (j != null) { e.fwd = sub(T[j].c, T[e.i].c); fmove(e, j); e.last = G.t; play('hunter_ka', 1.3, 0.6); } } continue; } }
     if (e.lock == null) {
       const near = bfs(e.i, () => false); if ((near.get(y.i) ?? 9) <= 2 && !e.hop) { e.lock = y.i; e.fuse = FUSE; play('fuse', 1, 0.7); continue; }
       if (G.t - e.last > 1.1 && !e.hop) { const j = FOPT(e).filter((j) => jd(j) < jd(e.i) && !G.enemies.some((o) => o.i === j)).sort((a, b) => jd(a) - jd(b))[0];
@@ -282,13 +314,14 @@ function update(dt) {
     } else { e.fuse -= dt; if (e.fuse <= 0 && !e.leaping) { e.leaping = true; e.from = e.i; e.i = e.lock; e.hop = 1; } /* a visible leap onto the target, then the blast (Dec 20: it used to vanish into the explosion) */
       if (e.leaping && e.hop <= 0.1) {
       const blast = [e.lock, ...T[e.lock].nbs]; play('boom', 1, 1);
-      for (const b of blast) FX.push({ k: 'burst', at: b, t: 0, fire: true }); G.enemies.splice(G.enemies.indexOf(e), 1);
-      for (const o of [...G.enemies]) if (blast.includes(o.i)) { G.enemies.splice(G.enemies.indexOf(o), 1); G.score += 5 * G.level; }
-      if (blast.includes(y.i)) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } return; } } } }
+      for (const b of blast) FX.push({ k: 'burst', at: b, t: 0, fire: true, col: e.ally ? '#5fae3c' : null }); G.enemies.splice(G.enemies.indexOf(e), 1);
+      for (const o of [...G.enemies]) if (blast.includes(o.i) && !(e.ally && o.ally)) { G.enemies.splice(G.enemies.indexOf(o), 1); G.score += 5 * G.level; if (o.kind === 'boomer') farFrog(o.i, !!o.ally); }
+      if (!e.ally && blast.includes(y.i)) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } return; } farFrog(e.lock, !!e.ally); } } }
   { const PD = bfs(y.i, () => false);
     for (const sn of G.snakes || []) { if (G.t - sn.last < SNK.step) continue; sn.last = G.t; const h = sn.segs[0];
       const crossing = sn.cross > 0; if (crossing) sn.cross--; /* a snake that was wedged may slide over its own body for a few moves */
-      const opts = T[h].nbs.filter((j) => G.pads.has(j) && (crossing ? j !== sn.segs[1] : !sn.segs.slice(0, -1).includes(j)) && !(G.snakes || []).some((o) => o !== sn && o.segs.includes(j)));
+      const opts = T[h].nbs.filter((j) => G.pads.has(j) && (crossing ? j !== sn.segs[1] : !sn.segs.slice(0, -1).includes(j)) && !(G.snakes || []).some((o) => o !== sn && o.segs.includes(j)) && !(sn.ally && j === y.i));
+      { const own = opts.filter((j) => !G.enemies.some((e) => e.i === j && !!e.ally === !!sn.ally)); if (own.length && own.length < opts.length) opts.splice(0, 99, ...own); } /* it goes round its own side when it can */
       /* a dead end at the water: it BACKS OUT tail-first for a few steps; the head stays the head (Ivy, Dec 20: "Tails shouldn't be able to become heads and bite") */
       /* it backs out until its head has somewhere NEW to go (3 steps sent it straight back down the same strip: 24 of 60 looped); fully wedged
          (head and tail both blocked) = the head may cross its own body to get out. The head stays the head throughout. */
@@ -307,17 +340,19 @@ function update(dt) {
         continue; } opts.sort((a, b) => (PD.get(a) ?? 99) - (PD.get(b) ?? 99));
       /* NO LOOPS (Ivy, Dec 20: "look for loops"; measured 17 of 60 snakes kept their head on 4-6 tiles): chase by the LAND route to her, and only when
          one exists; otherwise roam, always to the tile its head has been on least recently (sn.mem = its last 16 head tiles) */
-      const LD = (G._ld && G._ldAt === y.i) ? G._ld : (G._ldAt = y.i, G._ld = bfs(y.i, (j) => !G.pads.has(j))); sn.mem = sn.mem || [];
+      const prey = G.enemies.filter((e) => !!e.ally !== !!sn.ally && e.kind !== 'boomer').map((e) => e.i), LD = mfs(sn.ally ? prey : [y.i, ...prey], byLand); sn.mem = sn.mem || [];
       const age = (j) => { const k = sn.mem.lastIndexOf(j); return k < 0 ? 99 : sn.mem.length - k; }, fresh = opts.slice().sort((a, b) => age(b) - age(a) || Math.random() - 0.5)[0];
       const chase = LD.has(h) ? opts.slice().sort((a, b) => (LD.get(a) ?? 99) - (LD.get(b) ?? 99))[0] : null;
       const nx = chase != null && Math.random() < SNK.seek && age(chase) > 3 ? chase : fresh; sn.mem.push(nx); if (sn.mem.length > 16) sn.mem.shift();
       sn.prev = sn.segs.slice(); sn.segs = [nx, ...sn.segs.slice(0, -1)]; snakeNote(sn, PD.get(nx) ?? 20, false);
-      for (const e of [...G.enemies]) if (e.i === nx) { G.enemies.splice(G.enemies.indexOf(e), 1); play('gulp', 0.8, 1.6); FX.push({ k: 'burst', at: nx, t: 0 }); }
-      if ((PD.get(nx) ?? 99) <= 3 && G.t - sn.hissT > 2.5) { sn.hissT = G.t; play('hiss', 1, 3); }
-      if (SNK.body ? sn.segs.includes(y.i) : sn.segs[0] === y.i) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } return; } } }
+      for (const e of [...G.enemies]) if (e.i === nx) eat(e);
+      if (!sn.ally && (PD.get(nx) ?? 99) <= 3 && G.t - sn.hissT > 2.5) { sn.hissT = G.t; play('hiss', 1, 3); }
+      if (!sn.ally && (SNK.body ? sn.segs.includes(y.i) : sn.segs[0] === y.i)) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } return; } } }
   if (G.tongue) { G.tongue.t += dt; if (G.tongue.t > 0.3) G.tongue = null; }
   G.tick += dt; if (G.tick >= G.tickLen) { G.tick -= G.tickLen; const taken = new Set(), steppers = []; G.beats = (G.beats || 0) + 1;
-    for (const e of G.enemies) { if (e.kind === 'hunter' || e.kind === 'boomer' || e.sits) continue; let j = fnext(e); if (DANGER.has(j) || DANGER.has(e.i)) j = safeMove(e, DANGER) ?? e.i; if (j !== e.i && !taken.has(j) && !G.enemies.some((o) => o !== e && o.i === j)) { fmove(e, j); taken.add(j); steppers.push(G.enemies.indexOf(e)); FX.push({ k: 'pulse', at: e.i, t: 0 }); } }
+    for (const e of [...G.enemies]) { if (!G.enemies.includes(e)) continue;
+      if (e.ally && (e.kind !== 'boomer' || (e.lock == null && !G.enemies.some((o) => !o.ally)))) { const j = allyMove(e, DANGERG, taken); if (j === e.i) continue; const o = G.enemies.find((q) => q !== e && q.i === j); e.fwd = sub(T[j].c, T[e.i].c); fmove(e, j); taken.add(j); steppers.push(G.enemies.indexOf(e)); if (o) eat(o); continue; }
+      if (e.kind === 'hunter' || e.kind === 'boomer' || e.sits) continue; let j = fnext(e); if (DANGER.has(j) || DANGER.has(e.i)) j = safeMove(e, DANGER) ?? e.i; if (j !== e.i && !taken.has(j) && !G.enemies.some((o) => o !== e && o.i === j)) { fmove(e, j); taken.add(j); steppers.push(G.enemies.indexOf(e)); FX.push({ k: 'pulse', at: e.i, t: 0 }); } }
     beat(steppers, G.beats - 1); if ((G.beats - 1) % 4 === 0) G.breath = 1; hitCheck(); }
   if (G.bannerT > 0) G.bannerT -= dt;
 }
@@ -376,15 +411,17 @@ function drawFrogOnBall(x, y, c, f3, s, hop, sheet) {
 function snakeNote(sn, d, back) { const n = sn.n = (sn.n || 0) + 1, gain = Math.max(0.1, Math.min(1, 1.15 - d * 0.13)), rate = (G.snakes.indexOf(sn) % 2 ? 0.8 : 1) * (back ? 0.7 : 1);
   play(back || n % 4 === 0 ? 'shake_c' : (n % 2 ? 'shake_a' : 'shake_b'), rate, gain * (back ? 0.7 : 0.8)); }
 const SNK = { step: 0.55, seek: 0.65, body: false }; /* bot, planet 3, 30 runs each: old 0.42/0.7/body = 16 snake deaths; 0.7/0.55 = 1; this = 6 */ window.__SNK = SNK;
-let SV_RED = null; /* RED SNAKES (Ivy, Dec 20: "Sneks should be Red"): the head atlas's yellows turned red at load; bands red and black */
-const SV = new Image(); SV.onload = () => { const c = document.createElement('canvas'); c.width = SV.naturalWidth; c.height = SV.naturalHeight; const g = c.getContext('2d'); g.drawImage(SV, 0, 0);
-  const d = g.getImageData(0, 0, c.width, c.height), q = d.data; for (let i = 0; i < q.length; i += 4) if (q[i] > 150 && q[i + 1] > 95) { q[i] = Math.min(255, q[i] * 0.95); q[i + 1] = q[i + 1] * 0.26; q[i + 2] = q[i + 2] * 0.3 + 14; }
-  g.putImageData(d, 0, 0); SV_RED = c; }; SV.src = 'snake_views.png'; /* the modelled snake: 4 pieces (head, dark band, yellow band, tail), same view grid */
+let SV_GREEN = null, SV_RED = null; /* RED SNAKES (Ivy, Dec 20: "Sneks should be Red"): the head atlas's yellows turned red at load; bands red and black */
+const SV = new Image(); SV.onload = () => { const dye = (fn) => { const c = document.createElement('canvas'); c.width = SV.naturalWidth; c.height = SV.naturalHeight; const g = c.getContext('2d'); g.drawImage(SV, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height), q = d.data; for (let i = 0; i < q.length; i += 4) if (q[i] > 150 && q[i + 1] > 95) fn(q, i); g.putImageData(d, 0, 0); return c; };
+  SV_RED = dye((q, i) => { q[i] = Math.min(255, q[i] * 0.95); q[i + 1] = q[i + 1] * 0.26; q[i + 2] = q[i + 2] * 0.3 + 14; }); SV_GREEN = dye((q, i) => { const v = q[i]; q[i] = v * 0.4; q[i + 1] = v * 0.74; q[i + 2] = v * 0.27; }); }; SV.src = 'snake_views.png'; /* the modelled snake: 4 pieces (head, dark band, yellow band, tail), same view grid */
 const FS = new Image(); FS.src = 'frog_sink.png';
-const FV = new Image(); FV.src = 'frog_views.png'; const FV_T = [0.5, 16, 32, 48, 64, 80], FV_A = 12, FV_C = 64; let FV_RED = null, FV_DARK = null, FV_BOOM = null, FV_FLASH = null; const FUSE = 2.0;
+const FV = new Image(); FV.src = 'frog_views.png'; const FV_T = [0.5, 16, 32, 48, 64, 80], FV_A = 12, FV_C = 64; let FV_RED = null, FV_DARK = null, FV_BOOM = null, FV_FLASH = null, FV_ALLY = null; const FUSE = 2.0;
 FV.onload = () => { const tint = (k, og) => { const c = document.createElement('canvas'); c.width = FV.naturalWidth; c.height = FV.naturalHeight; const g = c.getContext('2d'); g.drawImage(FV, 0, 0);
   const d = g.getImageData(0, 0, c.width, c.height), p = d.data; for (let q = 0; q < p.length; q += 4) { const r = p[q], gg = p[q + 1], b = p[q + 2]; p[q] = Math.min(255, gg * 1.15 * k); p[q + 1] = og ? gg * og : r * 0.55 * k;      /* og: an orange (the kamikaze) */ p[q + 2] = b * 0.5 * k; } g.putImageData(d, 0, 0); return c; };
-  FV_RED = tint(1); FV_DARK = tint(0.6); FV_BOOM = tint(1.1, 0.55); FV_FLASH = tint(2.6, 2.1); };
+  FV_RED = tint(1); FV_DARK = tint(0.6); FV_BOOM = tint(1.1, 0.55); FV_FLASH = tint(2.6, 2.1);
+  { const c = document.createElement('canvas'); c.width = FV.naturalWidth; c.height = FV.naturalHeight; const g = c.getContext('2d'); g.drawImage(FV, 0, 0); const d = g.getImageData(0, 0, c.width, c.height), p = d.data; /* her friends: a yellower, brighter green than hers */
+    for (let q = 0; q < p.length; q += 4) { const v = p[q + 1]; if (v < 45) continue; p[q] = Math.min(255, v * 1.02); p[q + 1] = Math.min(255, v * 1.32); p[q + 2] = v * 0.34; } g.putImageData(d, 0, 0); FV_ALLY = c; } };
 function drawFrog3D(x, y, c, f3, s, hop, sheet, o, col) {      // o: the frog, to keep its view steady (no flicker between neighbours)
   if (!FV.naturalWidth || !sheet) return false;
   const n = view(c), fv = view(norm(sub(f3, mul(c, dot(f3, c))))), Ly = mul(fv, -1), Lx = cross(Ly, n), d = [Lx[2], Ly[2], n[2]];
@@ -432,9 +469,9 @@ function frameBody(now) {
   const near = G.tick / G.tickLen;
   // where every red frog will land, marked on that tile (Ivy, Dec 20: "the red frogs need their orientation marked on the other tiles too")
   for (const e of G.enemies) { if (e.kind !== 'boomer' || e.lock == null) continue; const k = 1 - e.fuse / FUSE, fl = e.ph < 0.5 ? 1 : 0;      // the kamikaze's target
-    for (const b of T[e.lock].nbs) { if (view(T[b].c)[2] < 0.05) continue; poly(b, 0.85); cx.fillStyle = 'rgba(232,120,30,' + (0.15 + 0.3 * k) + ')'; cx.fill(); }
-    if (view(T[e.lock].c)[2] > 0.05) { poly(e.lock, 0.9); cx.fillStyle = fl ? 'rgba(232,120,30,0.85)' : 'rgba(200,50,30,0.85)'; cx.fill(); poly(e.lock, 0.3 + 0.6 * (1 - k)); cx.lineWidth = 3; cx.strokeStyle = COL.ink; cx.stroke(); } }
-  for (const e of G.enemies) { if (e.sits || e.hop || e.kind === 'boomer') continue; const j = fnext(e); if (j === e.i || view(T[j].c)[2] < SLIVER || view(T[e.i].c)[2] < SLIVER) continue;
+    for (const b of T[e.lock].nbs) { if (view(T[b].c)[2] < 0.05) continue; poly(b, 0.85); cx.fillStyle = (e.ally ? 'rgba(70,140,40,' : 'rgba(232,120,30,') + (0.15 + 0.3 * k) + ')'; cx.fill(); }
+    if (view(T[e.lock].c)[2] > 0.05) { poly(e.lock, 0.9); cx.fillStyle = e.ally ? 'rgba(70,140,40,0.85)' : fl ? 'rgba(232,120,30,0.85)' : 'rgba(200,50,30,0.85)'; cx.fill(); poly(e.lock, 0.3 + 0.6 * (1 - k)); cx.lineWidth = 3; cx.strokeStyle = COL.ink; cx.stroke(); } }
+  for (const e of G.enemies) { if (e.sits || e.hop || e.ally || e.kind === 'boomer') continue; const j = fnext(e); if (j === e.i || view(T[j].c)[2] < SLIVER || view(T[e.i].c)[2] < SLIVER) continue;
     const k = e.kind === 'hunter' ? (e.seen ? Math.min(1, (G.t - e.seen) / HUNT.warn) : 0.15) : near; poly(j, 0.72);
     cx.lineWidth = Math.max(3, tileR * (0.16 + 0.22 * k)); cx.strokeStyle = k > 0.7 ? '#c8321e' : 'rgba(200,50,30,' + (0.65 + 0.35 * k) + ')'; cx.stroke(); }
   if (G.tongue && G.tongue.path.length) { const tg = G.tongue, k = Math.sin(Math.min(1, tg.t / 0.3) * Math.PI), pts = [G.you.i, ...tg.path].map((i) => scr(T[i].c));
@@ -448,7 +485,7 @@ function frameBody(now) {
   for (let k = FX.length - 1; k >= 0; k--) { const f = FX[k]; f.t += dt; if ([f.at, f.from, f.to].some((i) => i != null && !T[i])) { FX.splice(k, 1); continue; }
     if (f.k === 'stroke') { const a = 1 - f.t / 0.35; if (a <= 0) { FX.splice(k, 1); continue; } const [x0, y0] = scr(T[f.from].c), [x1, y1] = scr(T[f.to].c); cx.strokeStyle = COL.you; cx.globalAlpha = a; cx.lineWidth = tileR * 0.8 * a; cx.beginPath(); cx.moveTo(x0, y0); cx.lineTo(x1, y1); cx.stroke(); cx.globalAlpha = 1; }
     else if (f.k === 'pulse') { const a = 1 - f.t / 0.25; if (a <= 0) { FX.splice(k, 1); continue; } if (view(T[f.at].c)[2] > 0.05) { cx.strokeStyle = COL.enemy; cx.lineWidth = 3; cx.globalAlpha = a; poly(f.at, 0.6 + 0.6 * (1 - a)); cx.stroke(); cx.globalAlpha = 1; } }
-    else if (f.k === 'burst') { const a = 1 - f.t / 0.5; if (a <= 0) { FX.splice(k, 1); continue; } const [x, y] = scr(T[f.at].c); cx.fillStyle = f.fire ? COL.you : COL.star;
+    else if (f.k === 'burst') { const a = 1 - f.t / 0.5; if (a <= 0) { FX.splice(k, 1); continue; } const [x, y] = scr(T[f.at].c); cx.fillStyle = f.col || (f.fire ? COL.you : COL.star);
       for (let q = 0; q < 8; q++) { const ang = q * Math.PI / 4, d = tileR * (0.6 + 2.4 * (1 - a)), w = tileR * 0.3 * a; cx.fillRect(x + Math.cos(ang) * d - w / 2, y + Math.sin(ang) * d - w / 2, w, w); } } }
   /* the splash rings live IN the pixel layer and INSIDE the water tile (Ivy, Dec 20: "Splash isn't pixely and extends beyond the tile"):
      drawn before pixelate(), clipped to the tile's own polygon */
@@ -467,13 +504,13 @@ function frameBody(now) {
       const sp = e.lock != null ? 1 : 0.6, fl = (e.ph || 0) < 0.5; cx.fillStyle = fl ? '#ffd23c' : '#e2452b'; const sx = bx + br * 1.3, sy = by - br * 1.0, sr = br * (0.45 + 0.35 * sp) * (fl ? 1.25 : 0.8);
       cx.beginPath(); for (let q = 0; q < 8; q++) { const a = q * Math.PI / 4 + G.t * 6, rr2 = q % 2 ? sr * 0.45 : sr; cx.lineTo(sx + Math.cos(a) * rr2, sy + Math.sin(a) * rr2); } cx.fill();
       if (e.lock != null && !e.leaping) { const [tx, ty, tz] = scr(T[e.lock].c); if (tz > 0.05) { const mx = (x + tx) / 2, my = Math.min(y0, ty) - Math.hypot(tx - x, ty - y0) * 0.45 - tileR * 0.6;
-        cx.save(); cx.setLineDash([tileR * 0.28, tileR * 0.2]); cx.lineDashOffset = -G.t * tileR * 2.4; cx.lineWidth = Math.max(3, tileR * 0.12); cx.strokeStyle = '#c8321e'; cx.lineCap = 'round';
+        cx.save(); cx.setLineDash([tileR * 0.28, tileR * 0.2]); cx.lineDashOffset = -G.t * tileR * 2.4; cx.lineWidth = Math.max(3, tileR * 0.12); cx.strokeStyle = e.ally ? '#3f7d28' : '#c8321e'; cx.lineCap = 'round';
         cx.beginPath(); cx.moveTo(x, y0 - sz * 0.4); cx.quadraticCurveTo(mx, my, tx, ty); cx.stroke(); cx.restore();
-        const ax = tx - mx, ay = ty - my, al = Math.hypot(ax, ay) || 1, ux = ax / al, uy = ay / al, hs = tileR * 0.34; cx.fillStyle = '#c8321e'; cx.beginPath(); cx.moveTo(tx, ty); cx.lineTo(tx - ux * hs - uy * hs * 0.6, ty - uy * hs + ux * hs * 0.6); cx.lineTo(tx - ux * hs + uy * hs * 0.6, ty - uy * hs - ux * hs * 0.6); cx.closePath(); cx.fill(); } } } }
+        const ax = tx - mx, ay = ty - my, al = Math.hypot(ax, ay) || 1, ux = ax / al, uy = ay / al, hs = tileR * 0.34; cx.fillStyle = e.ally ? '#3f7d28' : '#c8321e'; cx.beginPath(); cx.moveTo(tx, ty); cx.lineTo(tx - ux * hs - uy * hs * 0.6, ty - uy * hs + ux * hs * 0.6); cx.lineTo(tx - ux * hs + uy * hs * 0.6, ty - uy * hs - ux * hs * 0.6); cx.closePath(); cx.fill(); } } } }
   { const y = G.you, [p, hh] = lerpTile(y), [x, yy0] = scr(p), yy = yy0 - hh * tileR * 0.5 + Math.sin(y.bump * 20) * y.bump * 3, rr = tileR * 0.66, wet = G.dead && G.splash != null, dk = G.dead && !wet ? Math.min(1, G.deadT / 0.35) : 0;
     if (!wet) { cx.fillStyle = G.dead ? 'rgba(200,40,30,' + (0.75 * dk) + ')' : 'rgba(242,235,221,0.75)'; cx.beginPath(); cx.arc(x, yy, rr * (1.05 + 0.9 * dk), 0, Math.PI * 2); cx.fill(); }
     if (G.aim != null && T[G.aim] && !G.dead && !y.hop) { poly(G.aim, 0.8); cx.fillStyle = 'rgba(242,235,221,0.55)'; cx.fill(); cx.lineWidth = Math.max(3, tileR * 0.1); cx.strokeStyle = COL.ink; cx.stroke(); } }
-  const HEADS = [];
+  const HEADS = [], BAND = (sn) => sn.ally ? '#5fae3c' : '#d8321e', SHEEN = (sn) => sn.ally ? 'rgba(205,240,165,0.85)' : 'rgba(255,170,150,0.8)';
   for (const sn of G.snakes || []) { const k = Math.min(1, (G.t - sn.last) / 0.3), P = sn.segs.map((t, i) => norm(add(mul(T[sn.prev[i]].c, 1 - k), mul(T[t].c, k))));
     /* ONE TUBE (Ivy, Dec 20: "The snek connect is ugly" -- separate outlined beads lumped at every joint): the body is a single smooth shaded
        stroke through the sections (curving at each tile), banded black/yellow, with a highlight; the baked 3D head and tail sit on its ends */
@@ -488,16 +525,16 @@ function frameBody(now) {
     /* the TAIL is the tube tapering to a point (Ivy, Dec 20: "the tails are barbed which they shouldn't be" -- the baked cone was wider than the tube) */
     if (n > 1 && vis(n - 1)) { const a = M(S[n - 2], S[n - 1]), e = S[n - 1], dx = e[0] - a[0], dy = e[1] - a[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, nx = -uy, ny = ux, tip = (() => { const t0 = [e[0] + ux * L * 0.9, e[1] + uy * L * 0.9], c0 = [W / 2, H / 2 + 24], R0 = RAD * ZOOM * 0.99, dd = Math.hypot(t0[0] - c0[0], t0[1] - c0[1]); return dd > R0 ? [c0[0] + (t0[0] - c0[0]) / dd * R0, c0[1] + (t0[1] - c0[1]) / dd * R0] : t0; })();
       cx.beginPath(); cx.moveTo(a[0] + nx * w / 2, a[1] + ny * w / 2); cx.quadraticCurveTo(e[0] + nx * w * 0.36, e[1] + ny * w * 0.36, tip[0], tip[1]); cx.quadraticCurveTo(e[0] - nx * w * 0.36, e[1] - ny * w * 0.36, a[0] - nx * w / 2, a[1] - ny * w / 2); cx.closePath();
-      cx.fillStyle = (n - 1) % 2 ? '#1d1d24' : '#d8321e'; cx.fill(); cx.lineWidth = 2; cx.strokeStyle = COL.ink; cx.stroke(); }
-    for (let i = n - 2; i >= 0; i--) { if (!vis(i)) continue; cx.beginPath(); sect(i); cx.strokeStyle = i % 2 ? '#1d1d24' : '#d8321e'; cx.lineWidth = w; cx.stroke(); }
-    cx.translate(-w * 0.14, -w * 0.18); for (let i = n - 2; i >= 0; i--) { if (!vis(i)) continue; cx.beginPath(); sect(i); cx.strokeStyle = i % 2 ? 'rgba(130,130,150,0.6)' : 'rgba(255,170,150,0.8)'; cx.lineWidth = w * 0.26; cx.stroke(); }
+      cx.fillStyle = (n - 1) % 2 ? '#1d1d24' : BAND(sn); cx.fill(); cx.lineWidth = 2; cx.strokeStyle = COL.ink; cx.stroke(); }
+    for (let i = n - 2; i >= 0; i--) { if (!vis(i)) continue; cx.beginPath(); sect(i); cx.strokeStyle = i % 2 ? '#1d1d24' : BAND(sn); cx.lineWidth = w; cx.stroke(); }
+    cx.translate(-w * 0.14, -w * 0.18); for (let i = n - 2; i >= 0; i--) { if (!vis(i)) continue; cx.beginPath(); sect(i); cx.strokeStyle = i % 2 ? 'rgba(130,130,150,0.6)' : SHEEN(sn); cx.lineWidth = w * 0.26; cx.stroke(); }
     cx.restore();
     for (const i of [0]) { const [x, yy, z] = S[i]; if (!front) continue; const f3 = i === 0 ? sub(P[0], P[1] || T[sn.segs[0]].c) : sub(P[i - 1], P[i]);
-      HEADS.push(() => drawFrog3D(x, yy, P[i], len(f3) > 1e-6 ? f3 : [1, 0, 0], tileR * 0.4, 0, SV_RED || SV, sn.objs[i], i === 0 ? 0 : 3)); } }
+      HEADS.push(() => drawFrog3D(x, yy, P[i], len(f3) > 1e-6 ? f3 : [1, 0, 0], tileR * 0.4, 0, sn.ally ? SV_GREEN || SV : SV_RED || SV, sn.objs[i], i === 0 ? 0 : 3)); } }
   pixelate(tileR); HEADS.forEach((f) => f());
   for (const e of G.enemies) { const [p, hh] = lerpTile(e), [x, y0, z] = scr(p); if (z < SLIVER) continue; const pre = near > 0.85 && e.kind !== 'hunter' ? (near - 0.85) / 0.15 : 0, sz = tileR * (0.62 + 0.08 * pre), y = y0 - hh * tileR * 0.4;
-    const nx = e.kind === 'boomer' ? (FOPT(e).sort((a, b) => (jumpDist(G.you.i).get(a) ?? 99) - (jumpDist(G.you.i).get(b) ?? 99))[0] ?? e.i) : fnext(e), [ax, ay] = scr(T[nx === e.i ? (T[e.i].nbs[0]) : nx].c), fa = e.hop && e.from != null ? (e.face ?? 0) : Math.atan2(ay - y, ax - x); if (!e.hop) e.face = fa;
-    if (!e.hop && nx !== e.i) e.fwd = sub(T[nx].c, T[e.i].c); drawFrog3D(x, y0, p, e.fwd || [1, 0, 0], sz * 0.95, e.hop, e.kind === 'hunter' ? FV_DARK : e.kind === 'boomer' ? ((e.ph || 0) < 0.5 ? FV_FLASH : FV_BOOM) : FV_RED, e); }
+    const nx = e.ally && e.kind === 'boomer' ? e.lock ?? e.i : e.kind === 'boomer' ? (FOPT(e).sort((a, b) => (jumpDist(G.you.i).get(a) ?? 99) - (jumpDist(G.you.i).get(b) ?? 99))[0] ?? e.i) : fnext(e), [ax, ay] = scr(T[nx === e.i ? (T[e.i].nbs[0]) : nx].c), fa = e.hop && e.from != null ? (e.face ?? 0) : Math.atan2(ay - y, ax - x); if (!e.hop) e.face = fa;
+    if (!e.hop && nx !== e.i) e.fwd = sub(T[nx].c, T[e.i].c); drawFrog3D(x, y0, p, e.fwd || [1, 0, 0], sz * 0.95, e.hop, e.ally ? FV_ALLY : e.kind === 'hunter' ? FV_DARK : e.kind === 'boomer' ? ((e.ph || 0) < 0.5 ? FV_FLASH : FV_BOOM) : FV_RED, e); }
   { const y = G.you, [p, hh] = lerpTile(y), [x, yy0] = scr(p), yy = yy0 - hh * tileR * 0.5 + Math.sin(y.bump * 20) * y.bump * 3, rr = tileR * 0.66;
     // the dots round her token: one per neighbour (FIVE on a pentagon), the live one dark
     /* no guide dots on the tiles in reach (Ivy, Dec 20: "Lose the guide dots for where you can jump") */
@@ -514,7 +551,7 @@ function frameBody(now) {
   cx.textAlign = 'right'; cx.font = '500 13px "Helvetica Neue", Helvetica, Arial, sans-serif'; 
   if (G.bannerT > 0 && !G.dead) { cx.globalAlpha = Math.min(1, G.bannerT); cx.fillStyle = COL.ink; cx.textAlign = 'center'; cx.font = '500 13px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('PLANET ' + (G.shown || G.level), W / 2, 84); cx.font = '800 34px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText(G.banner, W / 2, 120); cx.globalAlpha = 1; }
   if (creditsShown()) { cx.fillStyle = COL.dim; cx.textAlign = 'center'; cx.font = '500 12px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('credits', W / 2, H - 18); }
-  { const hint = G.dead ? '' : !TAUGHT.hop ? (INPUT === 'key' ? 'Q W E  A D  Z X C  or the number pad to hop' : INPUT === 'pad' ? 'd-pad to hop  \u00b7  or stick to point, A to hop' : INPUT === 'mouse' ? 'click a tile to hop  \u00b7  or Q W E  A D  Z X C' : 'tap or swipe to hop') : (!TAUGHT.lick && G.fuel >= 0.25 && G.enemies.length) ? 'tap a red frog to lick it' : (!TAUGHT.star && G.level === 1 && G.t > 4) ? 'get the stars' : '';
+  { const hint = G.dead ? '' : !TAUGHT.hop ? (INPUT === 'key' ? 'Q W E  A D  Z X C  or the number pad to hop' : INPUT === 'pad' ? 'd-pad to hop  \u00b7  or stick to point, A to hop' : INPUT === 'mouse' ? 'click a tile to hop  \u00b7  or Q W E  A D  Z X C' : 'tap or swipe to hop') : (!TAUGHT.lick && G.fuel >= 0.25 && G.enemies.length) ? 'tap a red frog to lick it' : (!TAUGHT.star && G.level === 1 && G.t > 4) ? 'get the stars' : (!TAUGHT.leap && G.level < 4 && (G.snakes.length || G.enemies.length)) ? 'leap over something red' : '';
     if (hint) { cx.fillStyle = COL.ink; cx.textAlign = 'center'; cx.font = '700 17px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText(hint, W / 2, H / 2 + 24 + RAD + 44); } }
   if (G.dead && G.deadT > 0.8) { const k = Math.min(1, (G.deadT - 0.8) / 0.12); cx.fillStyle = '#a3261a'; /* ONE death screen for every death (Ivy, Dec 20: "It should be the same death screen not say slash in blue. Consistency!") */ /* red bars (Ivy, Dec 20: "The lines read as a glitch. Make them red") */ for (let b = 0; b < 3; b++) cx.fillRect(0, H * (0.33 + b * 0.12), W * k, 20);
     cx.fillStyle = COL.bg; cx.textAlign = 'center'; cx.font = '800 18px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('dead', W / 2, H * 0.45 + 15); cx.font = '500 13px "Helvetica Neue", Helvetica, Arial, sans-serif'; cx.fillText('tap to try this planet again', W / 2, H * 0.57 + 15); }
