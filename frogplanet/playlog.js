@@ -17,6 +17,9 @@
     ours = localStorage.frogMaker === "1"; } catch (e) {}
   if (navigator.webdriver) ours = true;      /* a browser driven by a test script (Iris's checks) is ours, never a visitor */
   const sid = (Math.random().toString(36).slice(2) + "xxxxxxxxxx").replace(/[^a-z0-9]/g, "x").slice(0, 10);
+  /* this browser keeps a list of its own last 40 visit ids, ON THE DEVICE ONLY. It is sent once, and only if the browser is marked ours by
+     the hold below, so earlier visits from it can be moved under "ours" (Ivy, Dec 20: "Will you know retroactive?"). A visitor's list is never sent. */
+  let mySids = []; try { mySids = JSON.parse(localStorage.frogSids || "[]"); } catch (e) {} mySids.push(sid); mySids = mySids.slice(-40); try { localStorage.frogSids = JSON.stringify(mySids); } catch (e) {}
   const t0 = performance.now(), T = () => Math.round((performance.now() - t0) / 100) / 10;
   const where = /itch\.(io|zone)$/.test(location.hostname) ? "itch" : /locomot\.io$/.test(location.hostname) ? "site" : location.hostname || "local";
   const kind = matchMedia("(pointer: coarse)").matches ? "phone" : "pc";
@@ -39,7 +42,8 @@
   /* THIS ONE IS OURS (Ivy, Dec 20, about a 26-minute visit on itch: "I don't know if that was me or not"): inside itch's frame nothing tells our
      browsers from a visitor's. Press and HOLD this box for a second and a half, once per browser: it is marked ours for good (also on itch). */
   let holdT = 0, marked = false; const txt = box.lastChild;
-  box.addEventListener("pointerdown", () => { clearTimeout(holdT); holdT = setTimeout(() => { marked = true; ours = true; try { localStorage.frogMaker = "1"; } catch (e) {} txt.textContent = "this browser is ours now"; }, 1500); });
+  box.addEventListener("pointerdown", () => { clearTimeout(holdT); holdT = setTimeout(() => { marked = true; ours = true; try { localStorage.frogMaker = "1"; } catch (e) {} txt.textContent = "this browser is ours now";
+    try { fetch(URL_, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ sid, game: "frogplanet", where, kind, ours: true, screen: innerWidth + "x" + innerHeight, ev: [[T(), "mine", ...mySids]] }) }); } catch (e) {} }, 1500); });
   ["pointerup", "pointercancel", "pointerleave"].forEach(n => box.addEventListener(n, () => clearTimeout(holdT)));
   box.addEventListener("click", e => { if (marked) { e.preventDefault(); marked = false; } }, true);
   if (ours) txt.textContent = "Help the dev make the game better (ours)";
