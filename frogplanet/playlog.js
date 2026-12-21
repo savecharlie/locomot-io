@@ -42,7 +42,7 @@
   /* THIS ONE IS OURS (Ivy, Dec 20, about a 26-minute visit on itch: "I don't know if that was me or not"): inside itch's frame nothing tells our
      browsers from a visitor's. Press and HOLD this box for a second and a half, once per browser: it is marked ours for good (also on itch). */
   let holdT = 0, marked = false; const txt = box.lastChild;
-  box.addEventListener("pointerdown", () => { clearTimeout(holdT); holdT = setTimeout(() => { marked = true; ours = true; try { localStorage.frogMaker = "1"; } catch (e) {} txt.textContent = "this browser is ours now";
+  box.addEventListener("pointerdown", () => { clearTimeout(holdT); holdT = setTimeout(() => { marked = true; ours = true; try { localStorage.frogMaker = "1"; } catch (e) {} txt.textContent = "hello, dev";
     try { fetch(URL_, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ sid, game: "frogplanet", where, kind, ours: true, screen: innerWidth + "x" + innerHeight, ev: [[T(), "mine", ...mySids]] }) }); } catch (e) {} }, 1500); });
   ["pointerup", "pointercancel", "pointerleave"].forEach(n => box.addEventListener(n, () => clearTimeout(holdT)));
   box.addEventListener("click", e => { if (marked) { e.preventDefault(); marked = false; } }, true);
