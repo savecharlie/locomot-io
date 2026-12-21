@@ -142,13 +142,19 @@ const evil = () => { play('caught', 1, 0.5); setTimeout(() => play('evil', 1, 1)
 function hitCheck() { if (G.enemies.some((e) => e.i === G.you.i) || (G.snakes || []).some((sn) => SNK.body ? sn.segs.includes(G.you.i) : sn.segs[0] === G.you.i)) { G.dead = true; G.deadT = 0; evil(); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } } }
 // ---------- sound (real recordings, sfx/, credits in sfx/SOURCES.md)
 let AC = null; const BUF = {}, PENTA = [0, 2, 4, 7, 9, 12];
-function audio() { if (AC) return; try { AC = new AudioContext(); for (const k of ['splash', 'shake_a', 'shake_b', 'shake_c', 'evil', 'hiss', 'boom', 'fuse', 'gulp', 'note', 'tick', 'star', 'caught', 'tabla_na', 'tabla_tin', 'tabla_ge', 'tabla_ke', 'tabla_dha', 'hunter_dum', 'hunter_tek', 'hunter_ka'])
+function audio() { if (AC) return; try { AC = new AudioContext(); for (const k of ['hum', 'splash', 'shake_a', 'shake_b', 'shake_c', 'evil', 'hiss', 'boom', 'fuse', 'gulp', 'note', 'tick', 'star', 'caught', 'tabla_na', 'tabla_tin', 'tabla_ge', 'tabla_ke', 'tabla_dha', 'hunter_dum', 'hunter_tek', 'hunter_ka'])
   fetch('sfx/' + k + '.ogg').then((r) => r.ok ? r.arrayBuffer() : null).then((b) => b && AC.decodeAudioData(b)).then((d) => { if (d) BUF[k] = d; }).catch(() => {}); } catch (e) {} }
 function play(k, rate = 1, gain = 1) { if (!AC || !BUF[k]) return; const s = AC.createBufferSource(), g = AC.createGain(); s.buffer = BUF[k]; s.playbackRate.value = rate; g.gain.value = gain; s.connect(g).connect(AC.destination); s.start(); }
 const noteFor = (dir, gain = 0.9) => play('note', Math.pow(2, PENTA[dir % 6] / 12), gain);
 let LOOP = null, LOOPG = null; function startLoop() { if (!AC || !BUF.fire_loop || LOOP) return; const s = AC.createBufferSource(), g = AC.createGain(), t = AC.currentTime + 0.23;
   s.buffer = BUF.fire_loop; s.loop = true; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.8, t + 0.12); s.connect(g).connect(AC.destination); s.start(t); LOOP = s; LOOPG = g; }
 function stopLoop() { if (LOOP) { const t = AC.currentTime; try { LOOPG.gain.cancelScheduledValues(t); LOOPG.gain.setValueAtTime(LOOPG.gain.value, t); LOOPG.gain.linearRampToValueAtTime(0, t + 0.03); LOOP.stop(t + 0.05); } catch (e) {} LOOP = null; } }
+/* STARS GLOW AND HUM (Ivy, Dec 21: "Need to make the stars glow and hum the closer to them you are"). starNear(s): 1 on a tile touching the star,
+   falling to 0 five tiles away. The hum is one real recording, a finger circling the rim of a wine glass (Anthousai, CC0), looped and played an
+   octave down so it is a hum and not a whine; its loudness follows the NEAREST star still out. */
+const starNear = (s) => { if (!G || !G.you || s.got) return 0; const a = T[G.you.i], b = T[s.i]; if (!a || !b) return 0; const arc = (v) => 2 * Math.asin(Math.min(1, v / 2)), d = arc(len(sub(a.c, b.c))), dn = arc(len(sub(a.c, T[a.nbs[0]].c))); return Math.max(0, Math.min(1, 1 - (d / dn - 1) / 4)); };      /* distance measured ROUND the ball, in tiles */
+let HUM = null, HUMG = null; function humTick(dt) { if (!AC || !BUF.hum) return; if (!HUM) { HUM = AC.createBufferSource(); HUMG = AC.createGain(); HUM.buffer = BUF.hum; HUM.loop = true; HUM.playbackRate.value = 0.5; HUMG.gain.value = 0; HUM.connect(HUMG).connect(AC.destination); HUM.start(); }
+  let k = 0; if (G && !G.dead && !CREDITS && !(G.intro > 0)) for (const s of G.stars) k = Math.max(k, starNear(s)); G && (G.humK = k); HUMG.gain.value += (0.3 * k * k - HUMG.gain.value) * Math.min(1, dt * 4); }
 const STROKES = ['tabla_na', 'tabla_tin', 'tabla_ke', 'tabla_dha'];
 function beat(steppers, n) { if (!(BUF.tabla_na && BUF.tabla_ge)) { play('tick', 1, 0.5); return; } if (n % 4 === 0) play('tabla_ge', 1, 0.9); steppers.slice(0, 2).forEach((i, k) => setTimeout(() => play(STROKES[i % 4], 1, 0.75), k * 70)); }
 // ---------- input: tap = move, hold = flame
@@ -167,7 +173,7 @@ let CREDITS = false; const creditsShown = () => G && (G.level === 1 || (G.dead &
 const CREDIT_LINES = [['FROG PLANET', 1], ['a game from Ivy and Iris', 0], ['', 0],
   ['THE FROG', 2], ['\u201cFrog Jump\u201d by Rukh3D  \u00b7  CC BY 4.0', 0], ['sketchfab.com/rukh3d', 0], ['rendered from 72 angles into pixel sprites, recoloured', 0], ['', 0],
   ['SOUNDS  \u00b7  real recordings from freesound.org', 2],
-  ['kalimba: ttptp', 0], ['star: cabled_mess', 0], ['tabla: mmiron', 0], ['doumbek, woodblock: hollandm', 0], ['maraca: Sadiquecat', 0], ['shekere: jonopodmore', 0],
+  ['kalimba: ttptp', 0], ['star: cabled_mess', 0], ['star hum (wine glass): Anthousai', 0], ['tabla: mmiron', 0], ['doumbek, woodblock: hollandm', 0], ['maraca: Sadiquecat', 0], ['shekere: jonopodmore', 0],
   ['snake: schreibsel', 0], ['bullfrog: Jixolros', 0], ['gulp: OwlStorm', 0], ['firecracker: j1987', 0], ['match: squareal', 0], ['splash: nilbul', 0],
   ['bonk: designerschoice (Nicholas Judy)  \u00b7  CC BY 4.0', 0], ['all others CC0', 0], ['', 0], ['tap to go back', 3]];
 function drawCredits() { cx.fillStyle = COL.bg; cx.fillRect(0, 0, W, H); cx.textAlign = 'center'; let yy = Math.max(46, H / 2 - 290);
@@ -406,7 +412,7 @@ function pixelate(tileR) { const blk = Math.max(2, Math.round(tileR * 0.067)) * 
 let last = performance.now();
 function frame(now) { try { frameBody(now); } catch (err) { console.error(err); window.__lastErr = String(err && err.stack || err); cx.globalAlpha = 1; ZOOM = 1; } requestAnimationFrame(frame); } /* one bad frame never stops the game */
 function frameBody(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now; inputTick(dt); if (CREDITS) { drawCredits(); return; } update(dt);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; inputTick(dt); humTick(dt); if (CREDITS) { drawCredits(); return; } update(dt);
   if (G.breath) G.breath = Math.max(0, G.breath - dt * 3);
   // camera follows her tile
   const want = lerpTile(G.you)[0]; camZ = camZ ? norm(slerpVec(camZ, want, Math.min(1, dt * 6))) : want; BASIS = aimBasis(camZ, BASIS ? BASIS[1] : null);
@@ -435,7 +441,9 @@ function frameBody(now) {
     const L = (pts.length - 1) * k; let e = pts[0]; cx.strokeStyle = tg.fed ? '#d9576e' : 'rgba(217,87,110,0.5)'; cx.lineWidth = tileR * 0.16; cx.lineCap = 'round'; cx.beginPath(); cx.moveTo(pts[0][0], pts[0][1]);
     for (let q = 1; q < pts.length; q++) { const f = Math.max(0, Math.min(1, L - (q - 1))); if (f <= 0) break; e = [pts[q - 1][0] + (pts[q][0] - pts[q - 1][0]) * f, pts[q - 1][1] + (pts[q][1] - pts[q - 1][1]) * f]; cx.lineTo(e[0], e[1]); }
     cx.stroke(); cx.fillStyle = '#d9576e'; cx.beginPath(); cx.arc(e[0], e[1], tileR * 0.17, 0, Math.PI * 2); cx.fill(); }
-  for (const s of G.stars) if (!s.got) { const [x, y, z] = scr(T[s.i].c); if (z < SLIVER) continue; const k = tileR * 0.7 * (0.4 + 0.6 * z); cx.fillStyle = COL.star; cx.beginPath();
+  for (const s of G.stars) if (!s.got) { const [x, y, z] = scr(T[s.i].c); if (z < SLIVER) continue; const n = starNear(s), k = tileR * 0.7 * (0.4 + 0.6 * z) * (1 + 0.18 * n);
+    if (n > 0) { const pulse = 1 + 0.12 * Math.sin(G.t * 5), R1 = k * (1.3 + 2.4 * n) * pulse, gr = cx.createRadialGradient(x, y, k * 0.3, x, y, R1); gr.addColorStop(0, 'rgba(255,236,170,' + (0.25 + 0.6 * n) + ')'); gr.addColorStop(1, 'rgba(255,236,170,0)'); cx.fillStyle = gr; cx.beginPath(); cx.arc(x, y, R1, 0, Math.PI * 2); cx.fill(); }      /* the glow: wider and brighter the nearer she is; drawn before pixelate, so it comes out in the frog's pixels */
+    cx.fillStyle = COL.star; cx.beginPath();
     for (let q = 0; q < 16; q++) { const a = q * Math.PI / 8 + G.t * 0.4, rr = (q % 2 ? 0.42 : 1) * k; cx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } cx.fill(); }
   for (let k = FX.length - 1; k >= 0; k--) { const f = FX[k]; f.t += dt; if ([f.at, f.from, f.to].some((i) => i != null && !T[i])) { FX.splice(k, 1); continue; }
     if (f.k === 'stroke') { const a = 1 - f.t / 0.35; if (a <= 0) { FX.splice(k, 1); continue; } const [x0, y0] = scr(T[f.from].c), [x1, y1] = scr(T[f.to].c); cx.strokeStyle = COL.you; cx.globalAlpha = a; cx.lineWidth = tileR * 0.8 * a; cx.beginPath(); cx.moveTo(x0, y0); cx.lineTo(x1, y1); cx.stroke(); cx.globalAlpha = 1; }
