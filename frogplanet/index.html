@@ -271,6 +271,10 @@ function update(dt) {
   /* ANIMATIONS PLAY OUT (Ivy, Dec 20: "Animations should play out. A red frog should jump on you for instance"): after a catch the rules stop but
      motion doesn't: hops finish, the snake's slide finishes (it runs on G.t), flashes keep going */
   if (G.dead) { G.t += dt; const y0 = G.you; y0.hop = Math.max(0, y0.hop - dt * 4.5); if (G.splash != null) G.splash += dt; for (const e of G.enemies) e.hop = Math.max(0, e.hop - dt * 3.2); /* the fatal jump a little slower, to be seen */
+    /* THE SNAKE GETS THE LAST WORD (Ivy, Dec 22: "The snake should also rattle once more when it gets you"): one slow, loud shake, a beat after the bite. */
+    if (!G.rattled && G.splash == null && !(y0.hop > 0) && (G.snakes || []).some((sn) => !sn.ally && (SNK.body ? sn.segs.includes(y0.i) : sn.segs[0] === y0.i))) { G.rattled = true; setTimeout(() => play('shake_c', 0.82, 1.5), 260); }
+    /* A KAMIKAZE THAT KILLS HER STILL GOES OFF (Ivy, Dec 22: "I realized kamikazes don't explode when they kill you in the frog game"). Its touch already counted as the kill (hitCheck), so the game ended before the blast. Now it lands, and then blows. */
+    { const kb = !G.blew && G.splash == null && G.enemies.find((e) => e.kind === 'boomer' && !e.ally && e.i === y0.i); if (kb && !(y0.hop > 0) && kb.hop <= 0.1) { G.blew = true; const blast = [y0.i, ...T[y0.i].nbs]; play('boom', 1, 1); for (const b of blast) FX.push({ k: 'burst', at: b, t: 0, fire: true, col: null }); G.enemies = G.enemies.filter((o) => !blast.includes(o.i)); } }
     if (!(y0.hop > 0 || G.enemies.some((e) => e.i === y0.i && e.hop > 0))) G.deadT += dt; /* she turns red when it LANDS */ return; }
   if (G.intro > 0) { G.intro -= dt; if (G.bannerT > 0) G.bannerT -= dt; return; } /* the world holds still under its title */
   G.t += dt; const y = G.you; y.hop = Math.max(0, y.hop - dt * 4.5); if (!y.hop && !G.pads.has(y.i)) { G.dead = true; G.deadT = 0; G.splash = 0; G.queued = null; play('splash', 1, 0.9); setTimeout(() => play('evil', 1, 1), 450); if (G.score > best) { best = G.score; localStorage.spinballBest = best; } return; }
