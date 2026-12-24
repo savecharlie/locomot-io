@@ -10,6 +10,7 @@ hold to flame two tiles "straight" ahead, fuel from stars. -->
 <title>Frog Planet</title>
 <style>html,body{margin:0;height:100%;background:#f2ebdd;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}canvas{display:block;width:100vw;height:100vh}</style>
 </head><body><canvas id="c"></canvas>
+<script src="board.js?v=2"></script>
 <script>
 const cv = document.getElementById('c'), cx = cv.getContext('2d');
 // THE POND (Ivy, Dec 20: "The skin is boring. It wants to be frogs" ... "make it so there's water and lilypads and jumping goes two spaces")
@@ -250,7 +251,11 @@ function dirHop(dx, dy) { audio(); if (AC && AC.state !== 'running') AC.resume()
 function go() { audio(); if (AC && AC.state !== 'running') AC.resume(); if (CREDITS) { CREDITS = false; return; } if (!G || G.dead) { tap(); return; } if (G.aim == null) return; if (G.you.hop > 0) G.queued = G.aim; else hop(G.aim); G.aim = null; }
 function hoverTarget(t) { if (t == null || t < 0 || !G || G.dead || G.intro > 0) return null; const y = G.you; if (inWay(t)) return leapTile(t); if (!G.pads.has(t)) return null; if (OPT(y.i).some((o) => o.j === t)) return t;
   const here = len(sub(T[y.i].c, T[t].c)), best = OPT(y.i).filter((o) => G.pads.has(o.j)).sort((a, b) => len(sub(T[a.j].c, T[t].c)) - len(sub(T[b.j].c, T[t].c)))[0]; return best && len(sub(T[best.j].c, T[t].c)) < here ? best.j : null; }
-function inputTick(dt) { if (!G) return; if (G.qdir && !G.you.hop && !G.dead) { const q = G.qdir; G.qdir = null; dirHop(q[0], q[1]); } if (G.dead) G.qdir = null;
+/* THE TEN BEST (Ivy, Dec 24 2026: "Add leaderboards to everything"): how far out you got. Asked on dying, once for each new furthest planet */
+let boardG = null, boardTab = null; const INKY = { bg: '#f2ebdd', box: '#f2ebdd', ink: '#141414', hot: '#d8321e', dim: '#6b655a', font: "800 'Helvetica Neue',Helvetica,Arial,sans-serif", unit: 9 }; INKY.font = "'Helvetica Neue',Helvetica,Arial,sans-serif";
+function frogBoard() { if (!window.Board || !G) return; const O = { look: INKY, fmt: (n) => 'planet ' + n }; if (!boardTab) boardTab = Board.tab('frogplanet', { ...O, css: 'bottom:calc(52px + env(safe-area-inset-bottom));background:#f2ebdd;padding:5px 12px' }); boardTab.style.display = G.dead && G.deadT > 0.9 && !Board.open && !CREDITS ? '' : 'none';
+  if (G.dead && G.deadT > 1.1 && boardG !== G && !CREDITS) { boardG = G; if (GUEST || G.level < 2 || G.level <= +(localStorage.frogBoard || 0)) return; const run = G; localStorage.frogBoard = G.level; Board.end('frogplanet', G.level, { ...O, still: () => G === run && G.dead }); } }
+function inputTick(dt) { frogBoard(); if (window.Board && Board.open) return; if (!G) return; if (G.qdir && !G.you.hop && !G.dead) { const q = G.qdir; G.qdir = null; dirHop(q[0], q[1]); } if (G.dead) G.qdir = null;
   let pad = null; const pads = navigator.getGamepads ? navigator.getGamepads() : []; for (const p of pads) if (p && p.connected) { pad = p; break; } if (!pad) return;
   const b = (i) => !!(pad.buttons[i] && pad.buttons[i].pressed), dx = (b(15) ? 1 : 0) - (b(14) ? 1 : 0), dy = (b(13) ? 1 : 0) - (b(12) ? 1 : 0), dk = dx + ',' + dy;
   if ((dx || dy) && dk !== dpadWas) { INPUT = 'pad'; dirHop(dx, dy); } dpadWas = dk;
